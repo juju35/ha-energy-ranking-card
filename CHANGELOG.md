@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 - 2026-11-30
+
+### Features
+- Upstream devices: the Energy dashboard's *Upstream device* (`included_in_stat`), or `included_in` on a listed entity, is read so that each kWh counts once — the total without a grid meter and the *Other and unmeasured* line no longer add a UPS and what it powers. New `hide_upstream` option to rank the downstream devices instead of the upstream one, like the Energy dashboard's `hide_compound_stats` (#3).
+- Downstream devices hang under their upstream one, smaller, on a gold rail, each with its kWh, cost and a bar against the upstream device, closed by a *Rest of …* line for the part none of them measures; `max_items` counts the ranking's rows only (#3).
+
 ## 1.0.0 - 2026-11-27
 
 ### Features

@@ -57,7 +57,8 @@ export const erRange = (period, now, firstDay = 1) => {
 export const erFromPrefs = (prefs) => {
   const devices = (prefs?.device_consumption || [])
     .filter((d) => d?.stat_consumption)
-    .map((d) => ({ stat: d.stat_consumption, name: d.name || "" }));
+    // `included_in_stat`: the upstream device whose meter already counts this one (a UPS and what it powers).
+    .map((d) => ({ stat: d.stat_consumption, name: d.name || "", parent: d.included_in_stat || null }));
   const grid = [];
   let price = null;
   for (const src of prefs?.energy_sources || []) {
@@ -71,6 +72,34 @@ export const erFromPrefs = (prefs) => {
   }
   return { devices, grid, price };
 };
+
+// The devices whose consumption is already inside another listed device's (its upstream, `parent`), and those holding
+// some: `nested` (Set of child stats) and `upstream` (Set of parent stats). A parent not listed is ignored.
+export const erNesting = (devices) => {
+  const listed = new Set(devices.map((d) => d.stat));
+  const parentOf = new Map();
+  for (const d of devices) {
+    if (!d.parent || d.parent === d.stat || !listed.has(d.parent)) continue;
+    // A link that would close a loop (A in B, B in A) is left out: each device is counted once.
+    let p = d.parent;
+    const seen = new Set([d.stat]);
+    while (p && !seen.has(p)) {
+      seen.add(p);
+      p = parentOf.get(p);
+    }
+    if (!p) parentOf.set(d.stat, d.parent);
+  }
+  return { parentOf, nested: new Set(parentOf.keys()), upstream: new Set(parentOf.values()) };
+};
+
+// The closest ancestor of `stat` found in `among` (a Set), or null.
+export const erShownAncestor = (stat, among, parentOf) => {
+  for (let p = parentOf.get(stat); p; p = parentOf.get(p)) if (among.has(p)) return p;
+  return null;
+};
+
+// Whether `stat` has an ancestor in `among` (a Set), following `parentOf` (loops stopped).
+export const erHasAncestor = (stat, among, parentOf) => erShownAncestor(stat, among, parentOf) !== null;
 
 // The kWh of `rows` (recorder statistics, hourly or daily `change`) whose start is in [from, to).
 export const erSum = (rows, from, to) => {

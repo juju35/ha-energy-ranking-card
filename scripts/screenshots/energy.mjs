@@ -13,6 +13,7 @@ const SHOTS = [
   ["er-none", "energy-ranking-card", { scene: "none" }],
   ["er-narrow", "energy-ranking-card", { scene: "day", width: 300 }],
   ["er-classic", "energy-ranking-card", { scene: "day", config: { illustration: false } }],
+  ["er-upstream", "energy-ranking-card", { scene: "upstream" }],
   ["er-mini-day", "energy-ranking-mini-card", { scene: "day" }],
   ["er-mini-zoom", "energy-ranking-mini-card", { scene: "day", open: ".zoom", zoom: true }],
 ];

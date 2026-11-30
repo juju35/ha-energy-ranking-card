@@ -138,7 +138,9 @@ class EnergyRankingCard extends RcCard {
   // The devices, the grid import and the price: the config's, else the Energy dashboard's.
   _sources(prefs) {
     const c = this._config;
-    const listed = (c.entities || []).map((e) => (typeof e === "string" ? { stat: e, name: "" } : { stat: e?.entity, name: e?.name || "" })).filter((e) => e.stat);
+    const listed = (c.entities || [])
+      .map((e) => (typeof e === "string" ? { stat: e, name: "", parent: null } : { stat: e?.entity, name: e?.name || "", parent: e?.included_in || null }))
+      .filter((e) => e.stat);
     const from = erFromPrefs(prefs);
     const devices = listed.length ? listed : from.devices;
     const grid = c.total_entity ? [c.total_entity] : from.grid;
@@ -239,18 +241,46 @@ class EnergyRankingCard extends RcCard {
       const icon = h.states?.[dev.stat]?.attributes?.icon || h.entities?.[dev.stat]?.icon || kind.icon;
       return { id: dev.stat, name, icon, color: kind.color, ...measure(dev.stat) };
     });
-    const ranked = all.filter((i) => i.kwh > 0).sort((a, b) => b.kwh - a.kwh || a.name.localeCompare(b.name));
-    const items = ranked.slice(0, Math.max(1, Math.round(Number(c.max_items) || 5)));
+    // Upstream devices (the Energy dashboard's `included_in_stat`): their downstream devices are inside their meter (#3).
+    const { parentOf, upstream } = erNesting(src.devices);
+    const hide = c.hide_upstream === true;
+    const ranked = all
+      .filter((i) => i.kwh > 0 && !(hide && upstream.has(i.id)))
+      .sort((a, b) => b.kwh - a.kwh || a.name.localeCompare(b.name));
+    // Shown, a downstream device hangs under its upstream one instead of ranking on its own; the upstream row closes its
+    // group with the part none of them measures. max_items counts the rows of the ranking, not what hangs under them.
+    const nest = (list) => {
+      const shown = new Set(list.map((i) => i.id));
+      const kids = (parent) => {
+        // Under its closest shown ancestor: an intermediate device with nothing used this period does not hide it
+        const own = list.filter((i) => erShownAncestor(i.id, shown, parentOf) === parent.id).map((i) => ({ ...i, children: kids(i) }));
+        if (!own.length) return own;
+        const restKwh = parent.kwh - own.reduce((s, i) => s + i.kwh, 0);
+        if (restKwh > 0.005) {
+          const restCost = parent.cost != null && own.every((i) => i.cost != null) ? Math.max(0, parent.cost - own.reduce((s, i) => s + i.cost, 0)) : null;
+          own.push({ rest: true, name: parent.name, kwh: restKwh, cost: restCost });
+        }
+        return own;
+      };
+      return list.filter((i) => !erHasAncestor(i.id, shown, parentOf)).map((i) => ({ ...i, children: kids(i) }));
+    };
+    const rows = hide ? ranked : nest(ranked);
+    const items = rows.slice(0, Math.max(1, Math.round(Number(c.max_items) || 5)));
     const sum = (list, k) => list.reduce((s, i) => s + (i[k] || 0), 0);
     const grid = src.grid.length ? src.grid.map((id) => measure(id)) : null;
+    // Without a grid meter, the total is the devices that no other listed device already counts.
+    const roots = all.filter((i) => !parentOf.has(i.id));
     const total = grid
       ? { kwh: sum(grid, "kwh"), prev: sum(grid, "prev"), cost: show && grid.every((g) => g.cost != null) ? sum(grid, "cost") : null }
-      : { kwh: sum(all, "kwh"), prev: sum(all, "prev"), cost: show && all.every((i) => i.cost != null) ? sum(all, "cost") : null };
-    // What the devices do not measure, the ones beyond `max_items` included: the grid import minus the devices listed.
-    const shownKwh = sum(items, "kwh");
+      : { kwh: sum(roots, "kwh"), prev: sum(roots, "prev"), cost: show && roots.every((i) => i.cost != null) ? sum(roots, "cost") : null };
+    // What the devices do not measure, the ones beyond `max_items` included: the grid import minus the devices listed,
+    // each counted once — a device shown with its upstream device already inside it.
+    const shownIds = new Set(items.map((i) => i.id));
+    const covered = items.filter((i) => !erHasAncestor(i.id, shownIds, parentOf));
+    const shownKwh = sum(covered, "kwh");
     let other = null;
     if (c.show_other !== false && total.kwh - shownKwh > 0.005) {
-      const cost = total.cost != null && items.every((i) => i.cost != null) ? Math.max(0, total.cost - sum(items, "cost")) : null;
+      const cost = total.cost != null && covered.every((i) => i.cost != null) ? Math.max(0, total.cost - sum(covered, "cost")) : null;
       other = { kwh: total.kwh - shownKwh, cost };
     }
     return {
@@ -370,6 +400,19 @@ class EnergyRankingCard extends RcCard {
     </button>`;
   }
 
+  // What an upstream device powers, under its row: name, a bar against the upstream device, kWh and cost; then the rest.
+  _kids(parent, depth = 1) {
+    if (!parent.children?.length) return "";
+    const rows = parent.children.map((k) => {
+      const width = parent.kwh > 0 ? Math.max(2, Math.round((k.kwh / parent.kwh) * 100)) : 0;
+      const cost = k.cost != null ? this._money(k.cost) : "";
+      const value = `<span class="rv"><span class="rkwh">${rcEsc(this._kwh(k.kwh))}</span><span class="rc">${rcEsc(cost)}</span></span>`;
+      if (k.rest) return `<div class="kid rest"><span class="rn">${rcEsc(this._t("kid_rest", { name: k.name }))}</span>${value}</div>`;
+      return `<button class="kid" data-id="${rcEsc(k.id)}" style="--t:${k.color}" title="${rcEsc(k.name)}"><span class="rt"><span class="rn">${rcEsc(k.name)}</span><span class="bar"><span style="width:${width}%"></span></span></span>${value}</button>${this._kids(k, depth + 1)}`;
+    });
+    return `<div class="kids${depth > 1 ? " deep" : ""}">${rows.join("")}</div>`;
+  }
+
   _otherRow(o) {
     return `<div class="row other">
       <span class="rk"></span>
@@ -384,7 +427,7 @@ class EnergyRankingCard extends RcCard {
     if (m.state === "nosource") return `<div class="box none">${rcEsc(this._t("no_source"))}</div>`;
     if (m.state === "none") return `<div class="box none">${rcEsc(this._t("nothing"))}</div>`;
     const max = m.items[0]?.kwh || 0;
-    return `<div class="list">${m.items.map((i, n) => this._row(i, n + 1, max)).join("")}${m.other ? this._otherRow(m.other) : ""}</div>`;
+    return `<div class="list">${m.items.map((i, n) => this._row(i, n + 1, max) + this._kids(i)).join("")}${m.other ? this._otherRow(m.other) : ""}</div>`;
   }
 
   _draw(m) {
@@ -400,7 +443,7 @@ class EnergyRankingCard extends RcCard {
   }
 
   _bindAfter(root) {
-    for (const b of root.querySelectorAll(".row[data-id]") || []) b.addEventListener("click", () => rcMoreInfo(this, b.dataset.id));
+    for (const b of root.querySelectorAll(".row[data-id], .kid[data-id]") || []) b.addEventListener("click", () => rcMoreInfo(this, b.dataset.id));
     for (const b of root.querySelectorAll(".tab[data-p]") || [])
       b.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -452,6 +495,22 @@ class EnergyRankingCard extends RcCard {
     .rkwh { font-size: 13.5px; font-weight: 700; color: var(--primary-text-color); }
     .row.other .rkwh { font-weight: 600; color: var(--secondary-text-color); }
     .rc { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: var(--secondary-text-color); }
+    /* Downstream devices: smaller, on a gold rail under their upstream row; the part nothing measures closes the group. */
+    .kids { display: flex; flex-direction: column; gap: 2px; margin: -2px 0 2px 38px; padding-left: 12px;
+            border-left: 2px solid color-mix(in srgb, #c77700 35%, transparent); }
+    .kids.deep { margin: 0 0 0 10px; }
+    .kid { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: 10px; }
+    .kid[data-id] { cursor: pointer; }
+    .kid[data-id]:hover { background: color-mix(in srgb, var(--t) 8%, transparent); }
+    .kid:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .kid .rt { flex: 1 1 0; gap: 4px; }
+    .kid .rn { font-size: 13px; font-weight: 500; }
+    .kid .bar { height: 4px; }
+    .kid .bar > span { background: color-mix(in srgb, #c77700 45%, var(--card-background-color, #fff)); }
+    .kid .rkwh { font-size: 13px; font-weight: 600; }
+    .kid .rv { min-width: 64px; }
+    .kid.rest .rn { flex: 1 1 0; min-width: 0; font-weight: 400; color: var(--secondary-text-color); }
+    .kid.rest .rkwh { font-weight: 500; color: var(--secondary-text-color); }
     .tr { --mdc-icon-size: 14px; }
     .tr-up { color: ${ER_COLORS.up}; } .tr-down { color: ${ER_COLORS.down}; } .tr-flat { color: var(--rc-idle); }
     @container (max-width: 340px) {
@@ -546,7 +605,7 @@ const erSchema = (booleans) => (lang) => [
 ];
 
 const ER_HELPERS = ["title", "entities", "total_entity", "max_items", "price", "price_entity", "currency", "zoom", "language"];
-const ER_BOOLEANS = ["show_title", "show_subtitle", "show_tabs", "show_other", "show_cost", "illustration", "animations"];
+const ER_BOOLEANS = ["show_title", "show_subtitle", "show_tabs", "show_other", "show_cost", "hide_upstream", "illustration", "animations"];
 
 const EnergyRankingCardEditor = rcEditor({ card: EnergyRankingCard, helpers: ER_HELPERS, schema: erSchema(ER_BOOLEANS) });
 

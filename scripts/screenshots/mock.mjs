@@ -11,6 +11,10 @@ const NAMES = {
   "sensor.fridge_energy": "Fridge",
   "sensor.air_conditioner_energy": "Air conditioner",
   "sensor.desk_pc_energy": "Desk PC",
+  "sensor.ups_energy": "UPS",
+  "sensor.server_energy": "Server",
+  "sensor.network_switch_energy": "Network switch",
+  "sensor.access_points_energy": "Access points",
 };
 
 // `scene`: day (more than yesterday), week (less than last week), month (about the same), none (nothing measured).
@@ -53,6 +57,27 @@ const SCENES = {
     },
   },
   none: { period: "day", specs: {} },
+  // A UPS powering a server, a switch and the access points (the Energy dashboard's upstream device).
+  upstream: {
+    period: "day",
+    devices: [
+      ["sensor.ups_energy"],
+      ["sensor.server_energy", "sensor.ups_energy"],
+      ["sensor.network_switch_energy", "sensor.ups_energy"],
+      ["sensor.access_points_energy", "sensor.ups_energy"],
+      ["sensor.water_heater_energy"],
+      ["sensor.oven_energy"],
+    ],
+    specs: {
+      "sensor.ups_energy": [10, 9.4],
+      "sensor.server_energy": [6.5, 6.1],
+      "sensor.network_switch_energy": [1.0, 1.0],
+      "sensor.access_points_energy": [0.5, 0.5],
+      "sensor.water_heater_energy": [3.8, 3.4],
+      "sensor.oven_energy": [1.6, 2.0],
+      "sensor.grid_import": [17.0, 16.1],
+    },
+  },
 };
 
 // The page's clock and the card's callWS, as script source: window.Date fixed, window.__ws answering the Energy
@@ -107,7 +132,9 @@ export const setup = (s) => {
       states,
       __prefs: {
         energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_import", number_energy_price: 0.1952 }], flow_to: [] }],
-        device_consumption: Object.keys(NAMES).map((stat_consumption) => ({ stat_consumption })),
+        device_consumption: v.devices
+          ? v.devices.map(([stat_consumption, included_in_stat]) => ({ stat_consumption, ...(included_in_stat ? { included_in_stat } : {}) }))
+          : Object.keys(NAMES).slice(0, 6).map((stat_consumption) => ({ stat_consumption })),
       },
       __specs: v.specs,
     },

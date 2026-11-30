@@ -1,6 +1,6 @@
 {
   "name": "ha-energy-ranking-card",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A Lovelace card for Home Assistant ranking the devices that use the most energy, with their kWh, cost and trend.",
   "repository": {
     "type": "git",
