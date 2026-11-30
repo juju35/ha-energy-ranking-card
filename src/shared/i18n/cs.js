@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Karty den / týden / měsíc",
     ed_show_other: "Řádek Ostatní a neměřené",
     ed_show_cost: "Zobrazit náklady",
+    ed_hide_upstream: "Skrýt nadřazená zařízení (zobrazí se jejich podřízená zařízení)",
     ed_show_subtitle: "Zobrazit podtitul",
     ed_illustration: "Ilustrovaná hlavička",
     ed_illustration_theme: "Motiv hlavičky",

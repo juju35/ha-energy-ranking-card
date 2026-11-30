@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "File zi / săptămână / lună",
     ed_show_other: "Rândul Altele și nemăsurat",
     ed_show_cost: "Afișează costurile",
+    ed_hide_upstream: "Ascunde dispozitivele din amonte (sunt listate dispozitivele din aval)",
     ed_show_subtitle: "Afișează subtitlul",
     ed_illustration: "Antet ilustrat",
     ed_illustration_theme: "Tema antetului",

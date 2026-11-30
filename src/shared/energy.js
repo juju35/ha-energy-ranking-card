@@ -57,7 +57,8 @@ export const erRange = (period, now, firstDay = 1) => {
 export const erFromPrefs = (prefs) => {
   const devices = (prefs?.device_consumption || [])
     .filter((d) => d?.stat_consumption)
-    .map((d) => ({ stat: d.stat_consumption, name: d.name || "" }));
+    // `included_in_stat`: the upstream device whose meter already counts this one (a UPS and what it powers).
+    .map((d) => ({ stat: d.stat_consumption, name: d.name || "", parent: d.included_in_stat || null }));
   const grid = [];
   let price = null;
   for (const src of prefs?.energy_sources || []) {
@@ -70,6 +71,24 @@ export const erFromPrefs = (prefs) => {
     }
   }
   return { devices, grid, price };
+};
+
+// The devices whose consumption is already inside another listed device's (its upstream, `parent`), and those holding
+// some: `nested` (Set of child stats) and `upstream` (Set of parent stats). A parent not listed is ignored.
+export const erNesting = (devices) => {
+  const listed = new Set(devices.map((d) => d.stat));
+  const parentOf = new Map(devices.filter((d) => d.parent && d.parent !== d.stat && listed.has(d.parent)).map((d) => [d.stat, d.parent]));
+  return { parentOf, nested: new Set(parentOf.keys()), upstream: new Set(parentOf.values()) };
+};
+
+// Whether `stat` has an ancestor in `among` (a Set), following `parentOf` (loops stopped).
+export const erHasAncestor = (stat, among, parentOf) => {
+  const seen = new Set([stat]);
+  for (let p = parentOf.get(stat); p && !seen.has(p); p = parentOf.get(p)) {
+    if (among.has(p)) return true;
+    seen.add(p);
+  }
+  return false;
 };
 
 // The kWh of `rows` (recorder statistics, hourly or daily `change`) whose start is in [from, to).

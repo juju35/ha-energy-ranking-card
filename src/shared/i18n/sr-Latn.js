@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Kartice dan / nedelja / mesec",
     ed_show_other: "Red Ostalo i neizmereno",
     ed_show_cost: "Prikaži troškove",
+    ed_hide_upstream: "Sakrij nadređene uređaje (navedeni su njihovi podređeni uređaji)",
     ed_show_subtitle: "Prikaži podnaslov",
     ed_illustration: "Ilustrovano zaglavlje",
     ed_illustration_theme: "Tema zaglavlja",

@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Pestañas día / semana / mes",
     ed_show_other: "Línea Otros y no medido",
     ed_show_cost: "Mostrar costes",
+    ed_hide_upstream: "Ocultar los dispositivos aguas arriba (se listan sus dispositivos aguas abajo)",
     ed_show_subtitle: "Mostrar subtítulo",
     ed_illustration: "Encabezado ilustrado",
     ed_illustration_theme: "Tema del encabezado",

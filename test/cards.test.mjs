@@ -52,7 +52,7 @@ test("the Energy dashboard: devices, grid import and price, old and new formats"
     energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.a", entity_energy_price: "sensor.price" }, { stat_energy_from: "sensor.b" }] }, { type: "solar", stat_energy_from: "sensor.pv" }],
     device_consumption: [{ stat_consumption: "sensor.x", name: "Kettle" }, {}],
   });
-  assert.deepEqual(json(old), { devices: [{ stat: "sensor.x", name: "Kettle" }], grid: ["sensor.a", "sensor.b"], price: { entity: "sensor.price" } });
+  assert.deepEqual(json(old), { devices: [{ stat: "sensor.x", name: "Kettle", parent: null }], grid: ["sensor.a", "sensor.b"], price: { entity: "sensor.price" } });
   const neu = er.erFromPrefs({ energy_sources: [{ type: "grid", stat_energy_from: "sensor.c", number_energy_price: 0.2 }] });
   assert.deepEqual(json(neu), { devices: [], grid: ["sensor.c"], price: { value: 0.2 } });
   assert.deepEqual(json(er.erFromPrefs(null)), { devices: [], grid: [], price: null });
@@ -214,4 +214,37 @@ test("another language: the card's texts and its numbers", async () => {
   assert.match(html, /Plus gros consommateurs/);
   assert.match(html, /Aujourd&#39;hui · 14,2 kWh · 2,77/);
   assert.match(html, /vs hier/);
+});
+
+test("upstream devices (included_in_stat): each kWh counted once, upstream hidden on demand (#3)", async () => {
+  const specs = {
+    "sensor.ups": { cur: 10, prev: 10 },
+    "sensor.server": { cur: 6.5, prev: 6 },
+    "sensor.switch": { cur: 1, prev: 1 },
+    "sensor.ap": { cur: 0.5, prev: 0.5 },
+  };
+  const prefs = {
+    energy_sources: [],
+    device_consumption: [
+      { stat_consumption: "sensor.ups", name: "UPS" },
+      { stat_consumption: "sensor.server", name: "Server", included_in_stat: "sensor.ups" },
+      { stat_consumption: "sensor.switch", name: "Switch", included_in_stat: "sensor.ups" },
+      { stat_consumption: "sensor.ap", name: "Access points", included_in_stat: "sensor.ups" },
+    ],
+  };
+  const card = await make("energy-ranking-card", {}, makeHass({ prefs, specs }));
+  let m = card._items;
+  assert.deepEqual(json(m.items.map((i) => i.name)), ["UPS", "Server", "Switch", "Access points"]);
+  assert.equal(m.total.kwh.toFixed(1), "10.0");
+  assert.equal(m.other, null);
+  // Hidden: what the UPS powers is ranked, its unmeasured part is in Other.
+  const hidden = await make("energy-ranking-card", { hide_upstream: true }, makeHass({ prefs, specs }));
+  m = hidden._items;
+  assert.deepEqual(json(m.items.map((i) => i.name)), ["Server", "Switch", "Access points"]);
+  assert.equal(m.total.kwh.toFixed(1), "10.0");
+  assert.equal(m.other.kwh.toFixed(1), "2.0");
+  // Only the downstream devices fit in max_items: they are counted, the rest of the UPS goes to Other.
+  const two = await make("energy-ranking-card", { max_items: 2, entities: [{ entity: "sensor.ups" }, { entity: "sensor.server", included_in: "sensor.ups" }, { entity: "sensor.switch", included_in: "sensor.ups" }] }, makeHass({ prefs, specs }));
+  assert.equal(two._items.other, null);
+  assert.equal(two._items.total.kwh.toFixed(1), "10.0");
 });

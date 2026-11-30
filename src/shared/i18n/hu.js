@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Nap / hét / hónap fülek",
     ed_show_other: "Egyéb és nem mért sor",
     ed_show_cost: "Költségek mutatása",
+    ed_hide_upstream: "Felsőbb szintű eszközök elrejtése (az alattuk lévő eszközök listázva)",
     ed_show_subtitle: "Alcím megjelenítése",
     ed_illustration: "Illusztrált fejléc",
     ed_illustration_theme: "Fejléc témája",

@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Faner dag / uge / måned",
     ed_show_other: "Linjen Andet og ikke målt",
     ed_show_cost: "Vis omkostninger",
+    ed_hide_upstream: "Skjul overordnede enheder (deres underordnede enheder vises)",
     ed_show_subtitle: "Vis undertitel",
     ed_illustration: "Illustreret overskrift",
     ed_illustration_theme: "Overskriftens tema",

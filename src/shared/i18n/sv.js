@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Flikar dag / vecka / månad",
     ed_show_other: "Raden Övrigt och ej uppmätt",
     ed_show_cost: "Visa kostnader",
+    ed_hide_upstream: "Dölj överordnade enheter (deras underordnade enheter listas)",
     ed_show_subtitle: "Visa underrubrik",
     ed_illustration: "Illustrerad rubrik",
     ed_illustration_theme: "Rubrikens tema",

@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Schede giorno / settimana / mese",
     ed_show_other: "Riga Altri e non misurato",
     ed_show_cost: "Mostra i costi",
+    ed_hide_upstream: "Nascondi i dispositivi a monte (sono elencati quelli a valle)",
     ed_show_subtitle: "Mostra sottotitolo",
     ed_illustration: "Intestazione illustrata",
     ed_illustration_theme: "Tema dell'intestazione",

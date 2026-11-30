@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Onglets jour / semaine / mois",
     ed_show_other: "Ligne Autres et non mesuré",
     ed_show_cost: "Afficher les coûts",
+    ed_hide_upstream: "Masquer les appareils amont (leurs appareils aval sont listés)",
     ed_show_subtitle: "Afficher le sous-titre",
     ed_illustration: "En-tête illustré",
     ed_illustration_theme: "Thème de l'en-tête",

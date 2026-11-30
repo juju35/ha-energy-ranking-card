@@ -138,7 +138,9 @@ class EnergyRankingCard extends RcCard {
   // The devices, the grid import and the price: the config's, else the Energy dashboard's.
   _sources(prefs) {
     const c = this._config;
-    const listed = (c.entities || []).map((e) => (typeof e === "string" ? { stat: e, name: "" } : { stat: e?.entity, name: e?.name || "" })).filter((e) => e.stat);
+    const listed = (c.entities || [])
+      .map((e) => (typeof e === "string" ? { stat: e, name: "", parent: null } : { stat: e?.entity, name: e?.name || "", parent: e?.included_in || null }))
+      .filter((e) => e.stat);
     const from = erFromPrefs(prefs);
     const devices = listed.length ? listed : from.devices;
     const grid = c.total_entity ? [c.total_entity] : from.grid;
@@ -239,18 +241,28 @@ class EnergyRankingCard extends RcCard {
       const icon = h.states?.[dev.stat]?.attributes?.icon || h.entities?.[dev.stat]?.icon || kind.icon;
       return { id: dev.stat, name, icon, color: kind.color, ...measure(dev.stat) };
     });
-    const ranked = all.filter((i) => i.kwh > 0).sort((a, b) => b.kwh - a.kwh || a.name.localeCompare(b.name));
+    // Upstream devices (the Energy dashboard's `included_in_stat`): their downstream devices are inside their meter (#3).
+    const { parentOf, upstream } = erNesting(src.devices);
+    const hide = c.hide_upstream === true;
+    const ranked = all
+      .filter((i) => i.kwh > 0 && !(hide && upstream.has(i.id)))
+      .sort((a, b) => b.kwh - a.kwh || a.name.localeCompare(b.name));
     const items = ranked.slice(0, Math.max(1, Math.round(Number(c.max_items) || 5)));
     const sum = (list, k) => list.reduce((s, i) => s + (i[k] || 0), 0);
     const grid = src.grid.length ? src.grid.map((id) => measure(id)) : null;
+    // Without a grid meter, the total is the devices that no other listed device already counts.
+    const roots = all.filter((i) => !parentOf.has(i.id));
     const total = grid
       ? { kwh: sum(grid, "kwh"), prev: sum(grid, "prev"), cost: show && grid.every((g) => g.cost != null) ? sum(grid, "cost") : null }
-      : { kwh: sum(all, "kwh"), prev: sum(all, "prev"), cost: show && all.every((i) => i.cost != null) ? sum(all, "cost") : null };
-    // What the devices do not measure, the ones beyond `max_items` included: the grid import minus the devices listed.
-    const shownKwh = sum(items, "kwh");
+      : { kwh: sum(roots, "kwh"), prev: sum(roots, "prev"), cost: show && roots.every((i) => i.cost != null) ? sum(roots, "cost") : null };
+    // What the devices do not measure, the ones beyond `max_items` included: the grid import minus the devices listed,
+    // each counted once — a device shown with its upstream device already inside it.
+    const shownIds = new Set(items.map((i) => i.id));
+    const covered = items.filter((i) => !erHasAncestor(i.id, shownIds, parentOf));
+    const shownKwh = sum(covered, "kwh");
     let other = null;
     if (c.show_other !== false && total.kwh - shownKwh > 0.005) {
-      const cost = total.cost != null && items.every((i) => i.cost != null) ? Math.max(0, total.cost - sum(items, "cost")) : null;
+      const cost = total.cost != null && covered.every((i) => i.cost != null) ? Math.max(0, total.cost - sum(covered, "cost")) : null;
       other = { kwh: total.kwh - shownKwh, cost };
     }
     return {
@@ -546,7 +558,7 @@ const erSchema = (booleans) => (lang) => [
 ];
 
 const ER_HELPERS = ["title", "entities", "total_entity", "max_items", "price", "price_entity", "currency", "zoom", "language"];
-const ER_BOOLEANS = ["show_title", "show_subtitle", "show_tabs", "show_other", "show_cost", "illustration", "animations"];
+const ER_BOOLEANS = ["show_title", "show_subtitle", "show_tabs", "show_other", "show_cost", "hide_upstream", "illustration", "animations"];
 
 const EnergyRankingCardEditor = rcEditor({ card: EnergyRankingCard, helpers: ER_HELPERS, schema: erSchema(ER_BOOLEANS) });
 

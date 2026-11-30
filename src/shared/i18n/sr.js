@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Картице дан / недеља / месец",
     ed_show_other: "Ред Остало и неизмерено",
     ed_show_cost: "Прикажи трошкове",
+    ed_hide_upstream: "Сакриј надређене уређаје (наведени су њихови подређени уређаји)",
     ed_show_subtitle: "Прикажи поднаслов",
     ed_illustration: "Илустровано заглавље",
     ed_illustration_theme: "Тема заглавља",

@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Καρτέλες ημέρα / εβδομάδα / μήνας",
     ed_show_other: "Γραμμή Λοιπά και μη μετρημένα",
     ed_show_cost: "Εμφάνιση κόστους",
+    ed_hide_upstream: "Απόκρυψη ανάντη συσκευών (εμφανίζονται οι κατάντη συσκευές τους)",
     ed_show_subtitle: "Εμφάνιση υπότιτλου",
     ed_illustration: "Εικονογραφημένη κεφαλίδα",
     ed_illustration_theme: "Θέμα κεφαλίδας",

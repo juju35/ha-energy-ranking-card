@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Day / week / month tabs",
     ed_show_other: "Other and unmeasured line",
     ed_show_cost: "Show costs",
+    ed_hide_upstream: "Hide upstream devices (their downstream devices are listed)",
     ed_show_subtitle: "Show subtitle",
     ed_illustration: "Illustrated header",
     ed_illustration_theme: "Header theme",

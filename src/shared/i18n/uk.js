@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Вкладки день / тиждень / місяць",
     ed_show_other: "Рядок «Інше та невраховане»",
     ed_show_cost: "Показувати вартість",
+    ed_hide_upstream: "Приховати вищі пристрої (показано їхні нижчі пристрої)",
     ed_show_subtitle: "Показувати підзаголовок",
     ed_illustration: "Ілюстрований заголовок",
     ed_illustration_theme: "Тема заголовка",

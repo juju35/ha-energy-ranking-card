@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Раздели ден / седмица / месец",
     ed_show_other: "Ред Други и неизмерено",
     ed_show_cost: "Показване на разходите",
+    ed_hide_upstream: "Скриване на горестоящите устройства (изброени са техните долустоящи)",
     ed_show_subtitle: "Показване на подзаглавие",
     ed_illustration: "Илюстрирано заглавие",
     ed_illustration_theme: "Тема на заглавието",

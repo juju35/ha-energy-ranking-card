@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Karty dzień / tydzień / miesiąc",
     ed_show_other: "Wiersz Inne i niemierzone",
     ed_show_cost: "Pokaż koszty",
+    ed_hide_upstream: "Ukryj urządzenia nadrzędne (wyświetlane są ich urządzenia podrzędne)",
     ed_show_subtitle: "Pokaż podtytuł",
     ed_illustration: "Ilustrowany nagłówek",
     ed_illustration_theme: "Motyw nagłówka",

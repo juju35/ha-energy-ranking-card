@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Tabbladen dag / week / maand",
     ed_show_other: "Regel Overig en niet gemeten",
     ed_show_cost: "Kosten tonen",
+    ed_hide_upstream: "Bovenliggende apparaten verbergen (hun onderliggende apparaten worden getoond)",
     ed_show_subtitle: "Ondertitel tonen",
     ed_illustration: "Geïllustreerde koptekst",
     ed_illustration_theme: "Thema van de koptekst",

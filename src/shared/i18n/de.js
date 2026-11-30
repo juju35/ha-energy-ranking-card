@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Tabs Tag / Woche / Monat",
     ed_show_other: "Zeile Sonstige und nicht gemessen",
     ed_show_cost: "Kosten anzeigen",
+    ed_hide_upstream: "Vorgelagerte Geräte ausblenden (ihre nachgelagerten Geräte werden aufgeführt)",
     ed_show_subtitle: "Untertitel anzeigen",
     ed_illustration: "Illustrierte Kopfzeile",
     ed_illustration_theme: "Design der Kopfzeile",

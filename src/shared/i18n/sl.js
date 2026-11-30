@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Zavihki dan / teden / mesec",
     ed_show_other: "Vrstica Drugo in neizmerjeno",
     ed_show_cost: "Prikaži stroške",
+    ed_hide_upstream: "Skrij nadrejene naprave (prikazane so njihove podrejene naprave)",
     ed_show_subtitle: "Prikaži podnaslov",
     ed_illustration: "Ilustrirana glava",
     ed_illustration_theme: "Tema glave",

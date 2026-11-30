@@ -52,6 +52,7 @@ export default {
     ed_show_tabs: "Cilnes diena / nedēļa / mēnesis",
     ed_show_other: "Rinda Citi un neizmērīts",
     ed_show_cost: "Rādīt izmaksas",
+    ed_hide_upstream: "Slēpt augšupējās ierīces (tiek rādītas to lejupējās ierīces)",
     ed_show_subtitle: "Rādīt apakšvirsrakstu",
     ed_illustration: "Ilustrēta galvene",
     ed_illustration_theme: "Galvenes motīvs",
