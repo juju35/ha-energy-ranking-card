@@ -257,3 +257,21 @@ test("upstream devices (included_in_stat): each kWh counted once, upstream hidde
   assert.equal(two._items.other, null);
   assert.equal(two._items.total.kwh.toFixed(1), "10.0");
 });
+
+test("upstream devices: an intermediate device with nothing used, and a loop, hide nothing (#3)", async () => {
+  const specs = { "sensor.plug": { cur: 12, prev: 12 }, "sensor.ups": { cur: 0, prev: 0 }, "sensor.server": { cur: 6, prev: 6 }, "sensor.a": { cur: 2, prev: 2 }, "sensor.b": { cur: 1, prev: 1 } };
+  const prefs = {
+    energy_sources: [],
+    device_consumption: [
+      { stat_consumption: "sensor.plug", name: "Plug" },
+      { stat_consumption: "sensor.ups", name: "UPS", included_in_stat: "sensor.plug" },
+      { stat_consumption: "sensor.server", name: "Server", included_in_stat: "sensor.ups" },
+      { stat_consumption: "sensor.a", name: "A", included_in_stat: "sensor.b" },
+      { stat_consumption: "sensor.b", name: "B", included_in_stat: "sensor.a" },
+    ],
+  };
+  const m = (await make("energy-ranking-card", {}, makeHass({ prefs, specs })))._items;
+  assert.deepEqual(json(m.items.map((i) => i.name)), ["Plug", "B"]);
+  assert.deepEqual(json(m.items[0].children.map((i) => i.name)), ["Server", "Plug"], "the server under the plug, then the rest");
+  assert.deepEqual(json(m.items[1].children.map((i) => i.name)), ["A"], "the loop broken once");
+});

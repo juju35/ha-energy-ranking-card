@@ -252,7 +252,8 @@ class EnergyRankingCard extends RcCard {
     const nest = (list) => {
       const shown = new Set(list.map((i) => i.id));
       const kids = (parent) => {
-        const own = list.filter((i) => parentOf.get(i.id) === parent.id).map((i) => ({ ...i, children: kids(i) }));
+        // Under its closest shown ancestor: an intermediate device with nothing used this period does not hide it
+        const own = list.filter((i) => erShownAncestor(i.id, shown, parentOf) === parent.id).map((i) => ({ ...i, children: kids(i) }));
         if (!own.length) return own;
         const restKwh = parent.kwh - own.reduce((s, i) => s + i.kwh, 0);
         if (restKwh > 0.005) {
