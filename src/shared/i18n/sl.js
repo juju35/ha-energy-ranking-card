@@ -32,6 +32,7 @@ export default {
     nothing: "V tem obdobju ni porabe",
     no_source: "Ni naprav: dodaj jih na nadzorno ploščo Energija ali navedi senzorje v `entities`",
     other: "Drugo in neizmerjeno",
+    kid_rest: "Preostanek: {name}",
     leads: "{name} vodi",
     of_total: "{v} od {t}",
     price_fixed: "{price}/kWh",

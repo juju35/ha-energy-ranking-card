@@ -32,6 +32,7 @@ export default {
     nothing: "Šajā periodā nav patēriņa",
     no_source: "Nav ierīču: pievieno tās Enerģijas panelim vai norādi sensorus `entities`",
     other: "Citi un neizmērīts",
+    kid_rest: "Pārējais: {name}",
     leads: "{name} vadībā",
     of_total: "{v} no {t}",
     price_fixed: "{price}/kWh",

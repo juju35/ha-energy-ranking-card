@@ -32,6 +32,7 @@ export default {
     nothing: "Ingen förbrukning under perioden",
     no_source: "Inga enheter: lägg till dem i Energi-instrumentpanelen eller ange sensorer i `entities`",
     other: "Övrigt och ej uppmätt",
+    kid_rest: "Resten av {name}",
     leads: "{name} leder",
     of_total: "{v} av {t}",
     price_fixed: "{price}/kWh",

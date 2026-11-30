@@ -129,7 +129,7 @@ type: custom:energy-ranking-mini-card
 | `show_tabs` | boolean | `true` | Both: the Day / Week / Month tabs |
 | `show_other` | boolean | `true` | Both: the *Other and unmeasured* line |
 | `show_cost` | boolean | `true` | Both: the costs |
-| `hide_upstream` | boolean | `false` | Both: leave out the upstream devices (a UPS…) and rank what they power instead, like the Energy dashboard's `hide_compound_stats` |
+| `hide_upstream` | boolean | `false` | Both: leave out the upstream devices (a UPS…) and rank what they power on their own, like the Energy dashboard's `hide_compound_stats`; without it, what they power hangs under them |
 | `illustration` | boolean | `true` | Both: the illustrated header (`false`: the classic header) |
 | `illustration_theme` | string | `auto` | Both: `auto` (follows the Home Assistant theme: night with a dark theme, day with a light theme), `day` or `night` |
 | `animations` | boolean | `true` | Both: the bars and the bolt |
@@ -138,7 +138,11 @@ type: custom:energy-ranking-mini-card
 
 ### Upstream devices
 
-The Energy dashboard lets a device sit inside another (*Upstream device*, `included_in_stat`): a UPS of 100 kWh powering a server of 65 kWh and a switch of 10 kWh. The card reads it (or `included_in` on a listed entity) and counts each kWh once: the total without a grid meter and the *Other and unmeasured* line take 100 kWh, not 175. Both devices stay ranked; with `hide_upstream: true` the UPS leaves the list and its unmeasured part joins *Other*.
+The Energy dashboard lets a device sit inside another (*Upstream device*, `included_in_stat`): a UPS of 100 kWh powering a server of 65 kWh and a switch of 10 kWh. The card reads it (or `included_in` on a listed entity) and counts each kWh once: the total without a grid meter and the *Other and unmeasured* line take 100 kWh, not 175. The downstream devices hang under their upstream one, smaller, on a gold rail, each with its kWh, its cost and a bar against the upstream device; a *Rest of UPS* line closes the group with the part none of them measures. `max_items` counts the rows of the ranking, not what hangs under them. With `hide_upstream: true` the UPS leaves the list, the devices it powers are ranked on their own and its unmeasured part joins *Other*.
+
+| Light | Dark |
+|---|---|
+| <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-upstream.png" alt="Upstream device and what it powers" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-upstream-dark.png" alt="Upstream device and what it powers, dark" width="400"> |
 
 ## Screenshots
 

@@ -32,6 +32,7 @@ export default {
     nothing: "Sem consumo neste período",
     no_source: "Sem dispositivos: adicione-os ao painel Energia ou liste sensores em `entities`",
     other: "Outros e não medido",
+    kid_rest: "Restante de {name}",
     leads: "{name} na frente",
     of_total: "{v} de {t}",
     price_fixed: "{price}/kWh",

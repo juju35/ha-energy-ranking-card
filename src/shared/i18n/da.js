@@ -32,6 +32,7 @@ export default {
     nothing: "Intet forbrug i denne periode",
     no_source: "Ingen enheder: tilføj dem til Energi-dashboardet eller angiv sensorer i `entities`",
     other: "Andet og ikke målt",
+    kid_rest: "Resten af {name}",
     leads: "{name} fører",
     of_total: "{v} af {t}",
     price_fixed: "{price}/kWh",

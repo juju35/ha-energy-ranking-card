@@ -32,6 +32,7 @@ export default {
     nothing: "Nincs fogyasztás ebben az időszakban",
     no_source: "Nincs eszköz: add hozzá őket az Energia irányítópulthoz, vagy sorolj fel érzékelőket az `entities` alatt",
     other: "Egyéb és nem mért",
+    kid_rest: "{name} többi része",
     leads: "{name} az élen",
     of_total: "{v} / {t}",
     price_fixed: "{price}/kWh",

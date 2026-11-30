@@ -32,6 +32,7 @@ export default {
     nothing: "V tomto období žádná spotřeba",
     no_source: "Žádná zařízení: přidej je do panelu Energie nebo uveď senzory v `entities`",
     other: "Ostatní a neměřené",
+    kid_rest: "Zbytek: {name}",
     leads: "{name} vede",
     of_total: "{v} z {t}",
     price_fixed: "{price}/kWh",

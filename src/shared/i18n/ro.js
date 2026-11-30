@@ -32,6 +32,7 @@ export default {
     nothing: "Niciun consum în această perioadă",
     no_source: "Niciun dispozitiv: adaugă-le în panoul Energie sau enumeră senzori în `entities`",
     other: "Altele și nemăsurat",
+    kid_rest: "Restul {name}",
     leads: "{name} în frunte",
     of_total: "{v} din {t}",
     price_fixed: "{price}/kWh",

@@ -32,6 +32,7 @@ export default {
     nothing: "Нема потрошње у овом периоду",
     no_source: "Нема уређаја: додај их на контролну таблу Енергија или наведи сензоре у `entities`",
     other: "Остало и неизмерено",
+    kid_rest: "Остатак: {name}",
     leads: "{name} предњачи",
     of_total: "{v} од {t}",
     price_fixed: "{price}/kWh",

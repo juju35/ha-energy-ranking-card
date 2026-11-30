@@ -32,6 +32,7 @@ export default {
     nothing: "Немає споживання за період",
     no_source: "Немає пристроїв: додайте їх на панель «Енергія» або перелічіть датчики в `entities`",
     other: "Інше та невраховане",
+    kid_rest: "Решта: {name}",
     leads: "{name} попереду",
     of_total: "{v} з {t}",
     price_fixed: "{price}/kWh",

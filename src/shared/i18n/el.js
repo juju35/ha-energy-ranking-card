@@ -32,6 +32,7 @@ export default {
     nothing: "Καμία κατανάλωση σε αυτή την περίοδο",
     no_source: "Καμία συσκευή: πρόσθεσέ τες στον πίνακα Ενέργεια ή δήλωσε αισθητήρες στο `entities`",
     other: "Λοιπά και μη μετρημένα",
+    kid_rest: "Υπόλοιπο: {name}",
     leads: "{name} πρώτο",
     of_total: "{v} από {t}",
     price_fixed: "{price}/kWh",

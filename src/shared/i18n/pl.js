@@ -32,6 +32,7 @@ export default {
     nothing: "Brak zużycia w tym okresie",
     no_source: "Brak urządzeń: dodaj je do panelu Energia lub wymień czujniki w `entities`",
     other: "Inne i niemierzone",
+    kid_rest: "Reszta: {name}",
     leads: "{name} na czele",
     of_total: "{v} z {t}",
     price_fixed: "{price}/kWh",

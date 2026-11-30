@@ -234,9 +234,17 @@ test("upstream devices (included_in_stat): each kWh counted once, upstream hidde
   };
   const card = await make("energy-ranking-card", {}, makeHass({ prefs, specs }));
   let m = card._items;
-  assert.deepEqual(json(m.items.map((i) => i.name)), ["UPS", "Server", "Switch", "Access points"]);
+  // The downstream devices hang under the UPS, the part none of them measures closes the group.
+  assert.deepEqual(json(m.items.map((i) => i.name)), ["UPS"]);
+  assert.deepEqual(json(m.items[0].children.map((i) => i.name)), ["Server", "Switch", "Access points", "UPS"]);
+  assert.equal(m.items[0].children[3].rest, true);
+  assert.equal(m.items[0].children[3].kwh.toFixed(1), "2.0");
   assert.equal(m.total.kwh.toFixed(1), "10.0");
   assert.equal(m.other, null);
+  const html = card.shadowRoot.innerHTML;
+  assert.match(html, /class="kids"/);
+  assert.match(html, /<button class="kid" data-id="sensor.server"/);
+  assert.match(html, /Rest of UPS/);
   // Hidden: what the UPS powers is ranked, its unmeasured part is in Other.
   const hidden = await make("energy-ranking-card", { hide_upstream: true }, makeHass({ prefs, specs }));
   m = hidden._items;
@@ -245,6 +253,7 @@ test("upstream devices (included_in_stat): each kWh counted once, upstream hidde
   assert.equal(m.other.kwh.toFixed(1), "2.0");
   // Only the downstream devices fit in max_items: they are counted, the rest of the UPS goes to Other.
   const two = await make("energy-ranking-card", { max_items: 2, entities: [{ entity: "sensor.ups" }, { entity: "sensor.server", included_in: "sensor.ups" }, { entity: "sensor.switch", included_in: "sensor.ups" }] }, makeHass({ prefs, specs }));
+  assert.deepEqual(json(two._items.items.map((i) => i.id)), ["sensor.ups"], "max_items counts the rows, not what hangs under them");
   assert.equal(two._items.other, null);
   assert.equal(two._items.total.kwh.toFixed(1), "10.0");
 });

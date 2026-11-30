@@ -32,6 +32,7 @@ export default {
     nothing: "No energy used in this period",
     no_source: "No devices: add them to the Energy dashboard or list sensors in `entities`",
     other: "Other and unmeasured",
+    kid_rest: "Rest of {name}",
     leads: "{name} leads",
     of_total: "{v} of {t}",
     price_fixed: "{price}/kWh",

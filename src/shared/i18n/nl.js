@@ -32,6 +32,7 @@ export default {
     nothing: "Geen verbruik in deze periode",
     no_source: "Geen apparaten: voeg ze toe aan het Energie-dashboard of zet sensoren in `entities`",
     other: "Overig en niet gemeten",
+    kid_rest: "Rest van {name}",
     leads: "{name} aan kop",
     of_total: "{v} van {t}",
     price_fixed: "{price}/kWh",

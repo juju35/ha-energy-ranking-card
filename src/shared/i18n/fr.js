@@ -32,6 +32,7 @@ export default {
     nothing: "Aucune consommation sur la période",
     no_source: "Aucun appareil : ajoute-les au tableau Énergie ou liste des capteurs dans `entities`",
     other: "Autres et non mesuré",
+    kid_rest: "Reste de {name}",
     leads: "{name} en tête",
     of_total: "{v} sur {t}",
     price_fixed: "{price}/kWh",

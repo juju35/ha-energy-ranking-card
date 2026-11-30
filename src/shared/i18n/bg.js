@@ -32,6 +32,7 @@ export default {
     nothing: "Няма потребление за периода",
     no_source: "Няма устройства: добавете ги в таблото Енергия или посочете сензори в `entities`",
     other: "Други и неизмерено",
+    kid_rest: "Остатък: {name}",
     leads: "{name} води",
     of_total: "{v} от {t}",
     price_fixed: "{price}/kWh",

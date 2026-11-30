@@ -32,6 +32,7 @@ export default {
     nothing: "Kein Verbrauch in diesem Zeitraum",
     no_source: "Keine Geräte: füge sie dem Energie-Dashboard hinzu oder liste Sensoren in `entities` auf",
     other: "Sonstige und nicht gemessen",
+    kid_rest: "Rest von {name}",
     leads: "{name} vorn",
     of_total: "{v} von {t}",
     price_fixed: "{price}/kWh",
