@@ -4,7 +4,11 @@
 // and the grid import, whose part the devices do not measure is the "other" line.
 
 // The periods of the tabs, in their order.
-export const ER_PERIODS = ["day", "week", "month"];
+export const ER_PERIODS = ["day", "week", "month", "year"];
+
+// The recorder statistics each period is summed from: hourly, except the year, read day by day (two years of hourly
+// rows for every device would be a heavy request).
+export const erStep = (period) => (period === "year" ? "day" : "hour");
 
 // A change of less than this share (either way) is "stable".
 export const ER_FLAT = 0.05;
@@ -32,13 +36,16 @@ export const erFirstDay = (hass) => {
 
 // The current period up to `now`, and the same stretch of the one before: today since midnight and yesterday up to the
 // same time, this week since its first day and last week up to the same point, this month since the 1st and last
-// month over the same number of days (cut at its end).
+// month over the same number of days (cut at its end), this year since 1 January and last year up to the same point.
 export const erRange = (period, now, firstDay = 1) => {
   const today = erMidnight(now);
   const d = new Date(today);
   let start;
   let prev;
-  if (period === "month") {
+  if (period === "year") {
+    start = new Date(d.getFullYear(), 0, 1).getTime();
+    prev = new Date(d.getFullYear() - 1, 0, 1).getTime();
+  } else if (period === "month") {
     start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
     prev = new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime();
   } else if (period === "week") {

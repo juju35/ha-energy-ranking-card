@@ -43,6 +43,13 @@ test("periods: today, this week from Monday, this month, and the same stretch be
   // On 31 March, last month (February) is cut at its end.
   const march = er.erRange("month", at(3, 31, 12, 2027), 1);
   assert.equal(march.prevEnd, at(3, 1, 0, 2027));
+  // This year since 1 January, last year up to the same point.
+  const year = er.erRange("year", NOW, 1);
+  assert.equal(year.start, at(1, 1));
+  assert.equal(year.prev, at(1, 1, 0, 2025));
+  assert.equal(year.prevEnd, at(1, 1, 0, 2025) + (NOW - at(1, 1)));
+  assert.equal(er.erStep("year"), "day");
+  assert.equal(er.erStep("month"), "hour");
   assert.equal(er.erFirstDay({ locale: { first_weekday: "sunday" } }), 0);
   assert.equal(er.erFirstDay({ locale: { first_weekday: "language" } }), 1);
 });
@@ -129,6 +136,18 @@ test("a tab asks for its period and shows it", async () => {
   assert.equal(card._items.period, "week");
   assert.match(card.shadowRoot.innerHTML, /This week · 14\.2 kWh/);
   assert.match(card.shadowRoot.innerHTML, /\+12% vs last week/);
+});
+
+test("the year tab reads daily statistics since 1 January of last year", async () => {
+  const hass = makeHass();
+  const card = await make("energy-ranking-card", { period: "year" }, hass);
+  const req = hass.ws.at(-1);
+  assert.equal(req.period, "day");
+  assert.equal(Date.parse(req.start_time), at(1, 1, 0, 2025));
+  assert.equal(card._items.period, "year");
+  assert.match(card.shadowRoot.innerHTML, /This year · 14\.2 kWh/);
+  assert.match(card.shadowRoot.innerHTML, /\+12% vs last year/);
+  assert.match(card.shadowRoot.innerHTML, /class="tab on" data-p="year" aria-pressed="true">Year</);
 });
 
 test("sensors of the config, a total sensor and an hourly price entity", async () => {

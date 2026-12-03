@@ -1,6 +1,6 @@
 /**
- * energy-ranking-card / energy-ranking-mini-card: the devices that use the most energy over the day, the week or the
- * month, with their kWh, their cost and how they compare with the period before, and what the devices do not measure.
+ * energy-ranking-card / energy-ranking-mini-card: the devices that use the most energy over the day, the week, the
+ * month or the year, with their kWh, their cost and how they compare with the period before, and what the devices do not measure.
  * https://github.com/juju35/ha-energy-ranking-card
  */
 
@@ -167,7 +167,7 @@ class EnergyRankingCard extends RcCard {
             start_time: new Date(range.prev).toISOString(),
             end_time: new Date(range.end).toISOString(),
             statistic_ids: ids,
-            period: "hour",
+            period: erStep(period),
             types: ["change", "mean"],
             units: { energy: "kWh" },
           }),

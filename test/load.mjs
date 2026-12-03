@@ -110,7 +110,7 @@ export const load = ({ now } = {}) => {
   const code = [read("shared"), ...cards.map((c) => `{\n${read(c)}}\n`)].join("\n");
   return vm.runInContext(
     `${code}
-    ({ RcCard, RC_I18N, ER_I18N, rcLang, erRange, erFromPrefs, erSum, erCost, erPrices, erPriceScale, erTrend, erKind, erName, erFirstDay, customElements, window,
+    ({ RcCard, RC_I18N, ER_I18N, rcLang, erRange, erStep, erFromPrefs, erSum, erCost, erPrices, erPriceScale, erTrend, erKind, erName, erFirstDay, customElements, window,
        cards: Object.fromEntries(${JSON.stringify([...cards, "energy-ranking-mini-card"])}.map((t) => [t, customElements.get(t)])) })`,
     ctx,
   );

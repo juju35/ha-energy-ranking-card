@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 - 2026-12-03
+
+### Features
+- New **Year** tab (`period: year`): the biggest consumers since 1 January, against last year up to the same point. The year is read from daily statistics, so its cost uses each day's mean price (#7).
+
 ## 1.1.0 - 2026-11-30
 
 ### Features

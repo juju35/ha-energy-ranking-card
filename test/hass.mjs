@@ -16,13 +16,14 @@ export const DEVICES = {
 };
 export const GRID = { "sensor.grid_import": { cur: 14.2, prev: 12.7 } };
 
-// The start of the current period from the request: a day, a week (Monday) or a month back from its end.
+// The start of the current period from the request: a day, a week (Monday), a month or a year back from its end.
 const periodStart = (from, to) => {
   const d = new Date(to);
   const today = new Date(d.getFullYear(), d.getMonth(), d.getDate());
   if (to - from <= 2 * 86400000) return today.getTime();
   if (to - from <= 14 * 86400000) return new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7)).getTime();
-  return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  if (to - from <= 62 * 86400000) return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  return new Date(d.getFullYear(), 0, 1).getTime();
 };
 
 // Hourly rows spreading `total` evenly over [from, to).
