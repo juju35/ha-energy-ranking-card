@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { H, makeHass, NOW } from "./hass.mjs";
+import { H, makeHass, NOW, PREFS } from "./hass.mjs";
 import { fakeNode, load } from "./load.mjs";
 
 const er = load({ now: NOW });
@@ -48,10 +48,26 @@ test("periods: today, this week from Monday, this month, and the same stretch be
   assert.equal(year.start, at(1, 1));
   assert.equal(year.prev, at(1, 1, 0, 2025));
   assert.equal(year.prevEnd, at(1, 1, 0, 2025) + (NOW - at(1, 1)));
+  assert.equal(year.today, at(11, 27));
+  assert.deepEqual(json(year.prevDay), [at(11, 27, 0, 2025), at(11, 28, 0, 2025)]);
   assert.equal(er.erStep("year"), "day");
   assert.equal(er.erStep("month"), "hour");
   assert.equal(er.erFirstDay({ locale: { first_weekday: "sunday" } }), 0);
   assert.equal(er.erFirstDay({ locale: { first_weekday: "language" } }), 1);
+});
+
+test("periods in Home Assistant's time zone", () => {
+  // 27 November 2026, 14:00 UTC: 09:00 in New York (UTC-5), 23:00 in Tokyo (UTC+9).
+  const t = Date.UTC(2026, 10, 27, 14);
+  assert.equal(er.erRange("day", t, 1, "America/New_York").start, Date.UTC(2026, 10, 27, 5));
+  assert.equal(er.erRange("year", t, 1, "America/New_York").start, Date.UTC(2026, 0, 1, 5));
+  assert.equal(er.erRange("day", t, 1, "Asia/Tokyo").start, Date.UTC(2026, 10, 26, 15));
+  // Across a change of offset: the week of 2 November 2026 in New York starts on Monday at 00:00 EST.
+  assert.equal(er.erRange("week", Date.UTC(2026, 10, 4, 12), 1, "America/New_York").start, Date.UTC(2026, 10, 2, 5));
+  assert.equal(er.erRange("month", Date.UTC(2026, 10, 4, 12), 1, "America/New_York").prev, Date.UTC(2026, 9, 1, 4), "1 October, still on summer time");
+  assert.equal(er.erTz({ config: { time_zone: "Europe/Paris" }, locale: {} }), "Europe/Paris");
+  assert.equal(er.erTz({ config: { time_zone: "Europe/Paris" }, locale: { time_zone: "local" } }), undefined);
+  assert.equal(er.erRange("day", t, 1, "Not/AZone").start, er.erRange("day", t, 1).start, "an unknown zone falls back to the browser's");
 });
 
 test("the Energy dashboard: devices, grid import and price, old and new formats", () => {
@@ -138,15 +154,37 @@ test("a tab asks for its period and shows it", async () => {
   assert.match(card.shadowRoot.innerHTML, /\+12% vs last week/);
 });
 
-test("the year tab reads daily statistics since 1 January of last year", async () => {
+test("the year tab reads daily statistics, today and the same day last year hour by hour", async () => {
   const hass = makeHass();
+  // 1 kWh a day for every device (daily rows), 0.1 kWh an hour on the two days read hourly.
+  const days = (from, to) => {
+    const rows = [];
+    for (let d = new Date(from); d.getTime() < to; d.setDate(d.getDate() + 1)) rows.push({ start: d.getTime(), change: 1 });
+    return rows;
+  };
+  const hours = (from, to) => Array.from({ length: Math.round((to - from) / H) }, (_, i) => ({ start: from + i * H, change: 0.1 }));
+  hass.callWS = async (msg) => {
+    hass.ws.push(msg);
+    if (msg.type === "energy/get_prefs") return PREFS;
+    const from = Date.parse(msg.start_time);
+    const to = Date.parse(msg.end_time);
+    const rows = msg.period === "day" ? days(from, to) : hours(from, to);
+    return Object.fromEntries(msg.statistic_ids.map((id) => [id, rows]));
+  };
   const card = await make("energy-ranking-card", { period: "year" }, hass);
-  const req = hass.ws.at(-1);
-  assert.equal(req.period, "day");
-  assert.equal(Date.parse(req.start_time), at(1, 1, 0, 2025));
-  assert.equal(card._items.period, "year");
-  assert.match(card.shadowRoot.innerHTML, /This year · 14\.2 kWh/);
-  assert.match(card.shadowRoot.innerHTML, /\+12% vs last year/);
+  const reqs = hass.ws.filter((m) => m.type === "recorder/statistics_during_period");
+  assert.deepEqual(json(reqs.map((m) => [m.period, Date.parse(m.start_time), Date.parse(m.end_time)])), [
+    ["day", at(1, 1, 0, 2025), NOW],
+    ["hour", at(11, 27, 0, 2025), at(11, 27, 14, 2025)],
+    ["hour", at(11, 27), NOW],
+  ]);
+  const m = card._items;
+  assert.equal(m.period, "year");
+  // 330 whole days (1 January to 26 November) + 14 hours, the same in both years: stable, not "down".
+  assert.equal(m.items[0].kwh.toFixed(1), "331.4");
+  assert.equal(m.items[0].prev.toFixed(1), "331.4");
+  assert.equal(m.items[0].trend.dir, "flat");
+  assert.match(card.shadowRoot.innerHTML, /This year/);
   assert.match(card.shadowRoot.innerHTML, /class="tab on" data-p="year" aria-pressed="true">Year</);
 });
 

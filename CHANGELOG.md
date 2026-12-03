@@ -3,7 +3,10 @@
 ## 1.2.0 - 2026-12-03
 
 ### Features
-- New **Year** tab (`period: year`): the biggest consumers since 1 January, against last year up to the same point. The year is read from daily statistics, so its cost uses each day's mean price (#7).
+- New **Year** tab (`period: year`): the biggest consumers since 1 January, against last year up to the same point. The year is read from daily statistics, with today and the same day last year read hour by hour so that both years stop at the same time of day; its whole days are priced at each day's mean price (#7).
+
+### Fixes
+- Periods start at midnight in Home Assistant's time zone (the browser's when the profile asks for it), as the Energy dashboard and the recorder's daily statistics do, instead of always the browser's.
 
 ## 1.1.0 - 2026-11-30
 

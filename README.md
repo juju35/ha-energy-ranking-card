@@ -38,7 +38,7 @@ A Lovelace card that **ranks the devices using the most energy** today, this wee
 
 - **The devices ranked** by their energy over the period, with a bar against the first, their kWh and their cost
 - **A trend for each one**: up, down or stable against the same stretch of the period before (today against yesterday up to the same hour, this week against last week up to the same point, this month against last month, this year against last year)
-- **Day / Week / Month** tabs right on the card
+- **Day / Week / Month / Year** tabs right on the card
 - **Other and unmeasured**: the grid import minus what the devices shown measure (the devices beyond `max_items` included)
 - **Costs** at the Energy dashboard's price, a fixed price or a price entity; with a price entity that has statistics, each hour at its own price (variable tariffs, spot prices). Prices in €/MWh or cents per kWh are converted
 - **No setup**: the devices, the grid import and the price come from the Energy dashboard; a list of sensors can replace them
@@ -126,7 +126,7 @@ type: custom:energy-ranking-mini-card
 | `price` | number | the Energy dashboard's price | Both: a fixed price per kWh |
 | `price_entity` | string | | Both: a price entity (sensor, `input_number`, `number`); with its statistics, each hour at its own price |
 | `currency` | string | Home Assistant's | Both: the currency of the costs (`EUR`, `USD`…) |
-| `show_tabs` | boolean | `true` | Both: the Day / Week / Month tabs |
+| `show_tabs` | boolean | `true` | Both: the Day / Week / Month / Year tabs |
 | `show_other` | boolean | `true` | Both: the *Other and unmeasured* line |
 | `show_cost` | boolean | `true` | Both: the costs |
 | `hide_upstream` | boolean | `false` | Both: leave out the upstream devices (a UPS…) and rank what they power on their own, like the Energy dashboard's `hide_compound_stats`; without it, what they power hangs under them |
@@ -179,7 +179,7 @@ The Energy dashboard lets a device sit inside another (*Upstream device*, `inclu
 
 - **Sources**: by default the Energy dashboard's settings (`energy/get_prefs`): its individual devices, its grid import and its price; `entities`, `total_entity`, `price` and `price_entity` replace them
 - **Statistics**: Home Assistant's long-term statistics (`recorder/statistics_during_period`), hourly, in kWh, from the start of the previous period to now — asked for once the card is on screen, again every 5 minutes and at once for another tab
-- **Periods**: today from midnight, this week from its first day (Home Assistant's first weekday setting, Monday otherwise), this month from the 1st, this year from 1 January (read from daily statistics, so its cost uses each day's mean price); the trend compares with the same stretch of the period before (yesterday up to the same hour, and so on), cut at the previous month's end
+- **Periods**: today from midnight, this week from its first day (Home Assistant's first weekday setting, Monday otherwise), this month from the 1st, this year from 1 January; days start at midnight in Home Assistant's time zone (the browser's if your profile asks for it), as on the Energy dashboard. The year is read from daily statistics, except today and the same day last year, read hour by hour so that both years stop at the same time of day; its whole days are priced at each day's mean price (a price entity's statistics), not hour by hour. The trend compares with the same stretch of the period before (yesterday up to the same hour, and so on), cut at the previous month's end
 - **Trend**: more than 5 % up is *up*, more than 5 % down is *down*, in between *stable*; a device with nothing before is *new*
 - **Cost**: each hour's kWh at that hour's price — the mean of the price entity's statistics, else the last one known, else its state or the fixed price; a price in €/MWh is divided by 1000, in cents by 100
 - **Other and unmeasured**: the total (the grid import, or `total_entity`) minus the devices listed; never below zero (solar production can make the grid import smaller than what the devices use)
