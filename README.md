@@ -1,5 +1,6 @@
 # ha-energy-ranking-card
 
+<!-- ha-marketplace:exclude-start -->
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![HACS Validation](https://github.com/juju35/ha-energy-ranking-card/actions/workflows/hacs.yml/badge.svg)](https://github.com/juju35/ha-energy-ranking-card/actions/workflows/hacs.yml)
 [![Validate](https://github.com/juju35/ha-energy-ranking-card/actions/workflows/validate.yml/badge.svg)](https://github.com/juju35/ha-energy-ranking-card/actions/workflows/validate.yml)
@@ -7,6 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/juju35/ha-energy-ranking-card)](https://github.com/juju35/ha-energy-ranking-card/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/juju35/ha-energy-ranking-card/blob/main/LICENSE)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/julienstep9)
+<!-- ha-marketplace:exclude-end -->
 
 <p align="center"><img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/images/icon.svg" alt="Energy Ranking Card" width="120"></p>
 
@@ -64,6 +66,7 @@ The card reads Home Assistant's long-term statistics of any energy sensor (kWh, 
 | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/images/tarif_edf.png" alt="Tarif EDF" height="16"> | [Tarif EDF](https://github.com/delphiki/hass-tarif-edf) (Marketplace) | The EDF price per kWh (Base, Off-peak, Tempo) |
 | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/images/rtetempo.png" alt="RTE Tempo" height="16"> | [RTE Tempo](https://github.com/hekmon/rtetempo) (Marketplace) | The Tempo price of the day's colour |
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### Via the Marketplace (recommended)
@@ -89,6 +92,7 @@ The Marketplace registers the dashboard resource for you.
    - URL: `/local/ha-energy-ranking-card.js`
    - Type: **JavaScript Module**
 4. Clear your browser cache and refresh
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
