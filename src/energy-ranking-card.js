@@ -1,6 +1,6 @@
 /**
- * energy-ranking-card / energy-ranking-mini-card: the devices that use the most energy over the day, the week or the
- * month, with their kWh, their cost and how they compare with the period before, and what the devices do not measure.
+ * energy-ranking-card / energy-ranking-mini-card: the devices that use the most energy over the day, the week, the
+ * month or the year, with their kWh, their cost and how they compare with the period before, and what the devices do not measure.
  * https://github.com/juju35/ha-energy-ranking-card
  */
 
@@ -148,7 +148,8 @@ class EnergyRankingCard extends RcCard {
     return { devices, grid, price };
   }
 
-  // The settings of the Energy dashboard, then the hourly statistics of the period and of the one before it.
+  // The settings of the Energy dashboard, then the statistics of the period and of the one before it (hourly; daily for
+  // the year, with today and the same day last year hourly).
   async _fetch() {
     const h = this._hass;
     if (!h?.callWS || this._busy) return;
@@ -157,21 +158,27 @@ class EnergyRankingCard extends RcCard {
     try {
       if (!this._config.entities?.length && !this._prefs) this._prefs = await Promise.resolve(h.callWS({ type: "energy/get_prefs" })).catch(() => ({}));
       const src = this._sources(this._prefs);
-      const range = erRange(period, Date.now(), erFirstDay(h));
+      const range = erRange(period, Date.now(), erFirstDay(h), erTz(h));
       const ids = [...new Set([...src.devices.map((d) => d.stat), ...src.grid, ...(src.price?.entity ? [src.price.entity] : [])])];
-      let stats = {};
-      if (src.devices.length)
-        stats = await Promise.resolve(
+      const ask = (from, to, step) =>
+        Promise.resolve(
           h.callWS({
             type: "recorder/statistics_during_period",
-            start_time: new Date(range.prev).toISOString(),
-            end_time: new Date(range.end).toISOString(),
+            start_time: new Date(from).toISOString(),
+            end_time: new Date(to).toISOString(),
             statistic_ids: ids,
-            period: "hour",
+            period: step,
             types: ["change", "mean"],
             units: { energy: "kWh" },
           }),
         ).catch(() => ({}));
+      let stats = {};
+      if (src.devices.length && period === "year") {
+        // Day by day, but today and the same day last year hour by hour: both years stop at the same time of day.
+        const [daily, last, today] = await Promise.all([ask(range.prev, range.end, erStep(period)), ask(range.prevDay[0], range.prevEnd, "hour"), ask(range.today, range.end, "hour")]);
+        const ms = (rows) => (rows || []).map((r) => ({ ...r, start: erStartOf(r) }));
+        stats = Object.fromEntries(ids.map((id) => [id, erYearRows(ms(daily?.[id]), ms([...(last?.[id] || []), ...(today?.[id] || [])]), range)]));
+      } else if (src.devices.length) stats = await ask(range.prev, range.end, erStep(period));
       const norm = Object.fromEntries(Object.entries(stats || {}).map(([id, rows]) => [id, (rows || []).map((r) => ({ ...r, start: erStartOf(r) }))]));
       this._data = { period, key: this._key(), at: Date.now(), range, src, stats: norm };
     } finally {

@@ -4,7 +4,11 @@
 // and the grid import, whose part the devices do not measure is the "other" line.
 
 // The periods of the tabs, in their order.
-export const ER_PERIODS = ["day", "week", "month"];
+export const ER_PERIODS = ["day", "week", "month", "year"];
+
+// The recorder statistics each period is summed from: hourly, except the year, read day by day (two years of hourly
+// rows for every device would be a heavy request).
+export const erStep = (period) => (period === "year" ? "day" : "hour");
 
 // A change of less than this share (either way) is "stable".
 export const ER_FLAT = 0.05;
@@ -17,12 +21,6 @@ export const erIntl = (Kind, lang, opts) => {
   return erIntlCache.get(key);
 };
 
-// Local midnight of `t` (ms).
-export const erMidnight = (t) => {
-  const d = new Date(t);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-};
-
 // The day the week starts on (0 Sunday … 6 Saturday), from Home Assistant's `first_weekday` setting; Monday otherwise.
 export const erFirstDay = (hass) => {
   const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -30,27 +28,77 @@ export const erFirstDay = (hass) => {
   return i < 0 ? 1 : i;
 };
 
+// The time zone of the periods: Home Assistant's (the Energy dashboard's and the recorder's days), unless the user
+// chose the browser's; undefined means the browser's.
+export const erTz = (hass) => (hass?.locale?.time_zone === "local" ? undefined : hass?.config?.time_zone) || undefined;
+
+// The wall clock of `t` (ms) in time zone `tz`: year, month (0-11), day, weekday (0 Sunday), and that wall clock read
+// as UTC (ms). The browser's own time zone without `tz` (or with one it does not know).
+export const erWall = (t, tz) => {
+  if (tz) {
+    try {
+      const f = erIntl(Intl.DateTimeFormat, "en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", weekday: "short" });
+      const p = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+      const y = Number(p.year);
+      const m = Number(p.month) - 1;
+      const d = Number(p.day);
+      return { y, m, d, wd: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday), utc: Date.UTC(y, m, d, Number(p.hour) % 24, Number(p.minute), Number(p.second)) };
+    } catch (_e) {
+      /* unknown time zone: the browser's */
+    }
+  }
+  const x = new Date(t);
+  return { y: x.getFullYear(), m: x.getMonth(), d: x.getDate(), wd: x.getDay(), utc: null };
+};
+
+// Midnight starting day (y, m, d) in `tz` (ms); month and day may overflow (day 0 is the last of the month before).
+export const erDayStart = (y, m, d, tz) => {
+  const local = new Date(y, m, d).getTime();
+  if (!tz || erWall(local, tz).utc === null) return local;
+  const guess = Date.UTC(y, m, d);
+  // The zone's offset at a moment: its wall clock read as UTC, minus the moment. Read twice, for a change of offset.
+  let t = guess - (erWall(guess, tz).utc - guess);
+  t = guess - (erWall(t, tz).utc - t);
+  return t;
+};
+
 // The current period up to `now`, and the same stretch of the one before: today since midnight and yesterday up to the
 // same time, this week since its first day and last week up to the same point, this month since the 1st and last
-// month over the same number of days (cut at its end).
-export const erRange = (period, now, firstDay = 1) => {
-  const today = erMidnight(now);
-  const d = new Date(today);
+// month over the same number of days (cut at its end), this year since 1 January and last year up to the same point.
+// Days start at midnight in `tz` (Home Assistant's time zone, erTz), else the browser's. The year, read from daily
+// statistics, also gives `today` (midnight of today) and `prevDay` ([start, end) of the day `prevEnd` falls in): those
+// two days are read hour by hour, so that both years stop at the same time of day.
+export const erRange = (period, now, firstDay = 1, tz = undefined) => {
+  const w = erWall(now, tz);
+  const at = (y, m, d) => erDayStart(y, m, d, tz);
   let start;
   let prev;
-  if (period === "month") {
-    start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-    prev = new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime();
+  if (period === "year") {
+    start = at(w.y, 0, 1);
+    prev = at(w.y - 1, 0, 1);
+  } else if (period === "month") {
+    start = at(w.y, w.m, 1);
+    prev = at(w.y, w.m - 1, 1);
   } else if (period === "week") {
-    const back = (d.getDay() - firstDay + 7) % 7;
-    start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime();
-    prev = new Date(d.getFullYear(), d.getMonth(), d.getDate() - back - 7).getTime();
+    const back = (w.wd - firstDay + 7) % 7;
+    start = at(w.y, w.m, w.d - back);
+    prev = at(w.y, w.m, w.d - back - 7);
   } else {
-    start = today;
-    prev = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1).getTime();
+    start = at(w.y, w.m, w.d);
+    prev = at(w.y, w.m, w.d - 1);
   }
-  return { start, end: now, prev, prevEnd: Math.min(start, prev + (now - start)) };
+  const range = { start, end: now, prev, prevEnd: Math.min(start, prev + (now - start)) };
+  if (period !== "year") return range;
+  const p = erWall(range.prevEnd, tz);
+  return { ...range, today: at(w.y, w.m, w.d), prevDay: [at(p.y, p.m, p.d), at(p.y, p.m, p.d + 1)] };
 };
+
+// The year's statistics: the daily rows, except today and the day the previous stretch stops in, which come from the
+// hourly rows (`hourly`, the rows of both days).
+export const erYearRows = (daily, hourly, range) => [
+  ...(daily || []).filter((r) => r.start < range.today && !(r.start >= range.prevDay[0] && r.start < range.prevDay[1])),
+  ...(hourly || []),
+];
 
 // The sensors and the price of the Energy dashboard's settings (energy/get_prefs): its individual devices, the grid
 // import statistics (the old `flow_from` list or the newer single source), and the grid's price.
