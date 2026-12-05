@@ -783,6 +783,12 @@ class EnergyRankingCard extends RcCard {
     first.addEventListener("focus", () => [...els.acts.querySelectorAll("button")].at(-1)?.focus());
     last.addEventListener("focus", () => els.head.querySelector(".x")?.focus());
     for (const e of [first, els.head, els.body, els.acts, last]) els.pop.appendChild(e);
+    // The dialog itself focused (opened by a pointer): Tab goes to ✕, Shift+Tab to the last button, not past a guard.
+    els.pop.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Tab" || ev.target !== els.pop) return;
+      ev.preventDefault();
+      (ev.shiftKey ? [...els.acts.querySelectorAll("button")].at(-1) : els.head.querySelector(".x"))?.focus();
+    });
     const layer = div("layer");
     layer.appendChild(div("scrim", { "data-close": "" }));
     layer.appendChild(els.pop);

@@ -1073,3 +1073,20 @@ test("the layer fits ha-card's border and corners as drawn (card-mod, a theme), 
     delete er.window.getComputedStyle;
   }
 });
+
+test("Tab from the dialog itself (opened by a pointer) goes to ✕, Shift+Tab to the last button", async () => {
+  const card = await make("energy-ranking-card");
+  open(card, { id: "sensor.oven_energy" });
+  const els = card._popEls;
+  const [x, a, b] = [btn({}), btn({}), btn({})];
+  els.head.querySelector = () => x;
+  els.acts.querySelectorAll = () => [a, b];
+  let prevented = 0;
+  const key = (target, shiftKey) => els.pop.listeners.keydown({ key: "Tab", shiftKey, target, preventDefault: () => prevented++ });
+  key(els.pop, false);
+  key(els.pop, true);
+  assert.deepEqual([x.focused, a.focused, b.focused, prevented], [1, undefined, 1, 2]);
+  // From a button inside, Tab is left to the browser (and the guards).
+  key(x, false);
+  assert.deepEqual([x.focused, prevented], [1, 2]);
+});
