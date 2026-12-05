@@ -869,6 +869,55 @@ test("an upstream device's other periods count what hangs under it at its own pr
   assert.deepEqual(json(priced.ws.at(-1).statistic_ids), ["sensor.ups", "sensor.wallbox", "sensor.ev_tariff"]);
 });
 
+test("a popup's statistics coming back after it closed, or after another device opened, are dropped", async () => {
+  const hass = makeHass();
+  const card = await make("energy-ranking-card", {}, hass);
+  const answer = hass.callWS;
+  const pending = [];
+  hass.callWS = (msg) => new Promise((resolve) => pending.push(() => resolve(answer(msg))));
+  open(card, { id: "sensor.oven_energy" });
+  open(card, { id: "sensor.fridge_energy" });
+  pending[0]();
+  await settled();
+  assert.equal(card._popData, null, "the oven's answer is not the fridge's");
+  pending[1]();
+  await settled();
+  assert.equal(card._popData.root, "sensor.fridge_energy");
+  open(card, { id: "sensor.oven_energy" });
+  card._popEl.listeners.click({ stopPropagation() {}, target: { closest: () => ({ dataset: {} }) } });
+  pending[2]();
+  await settled();
+  assert.equal(card._popData, null);
+  assert.equal(card._popEl, null, "not drawn again");
+  hass.callWS = answer;
+});
+
+test("the popup closes when the card leaves the screen (IntersectionObserver)", async () => {
+  const card = await make("energy-ranking-card");
+  let io;
+  er.window.IntersectionObserver = class {
+    constructor(cb) {
+      io = this;
+      this.cb = cb;
+    }
+    observe() {}
+    disconnect() {}
+  };
+  try {
+    card.connectedCallback();
+    io.cb([{ isIntersecting: true }]);
+    open(card, { id: "sensor.oven_energy" });
+    io.cb([{ isIntersecting: true }]);
+    assert.ok(card._pop, "still on screen");
+    io.cb([{ isIntersecting: false }]);
+    assert.equal(card._pop, null);
+    assert.equal(card._popEl, null);
+    card.disconnectedCallback();
+  } finally {
+    delete er.window.IntersectionObserver;
+  }
+});
+
 test("popup_card: kept connected across the card's redraws, made again on ll-rebuild", async () => {
   const made = [];
   er.window.loadCardHelpers = async () => ({
