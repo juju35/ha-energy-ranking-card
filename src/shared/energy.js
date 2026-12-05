@@ -325,12 +325,13 @@ export const erTapAction = (v) => {
   return ER_TAPS.includes(a) ? a : "details";
 };
 
-// The Lovelace card a device's popup shows instead of the built-in detail (`popup_card`): the device's own, given on
-// its line of `entities`, else the card's; null when there is none.
+// The Lovelace card a device's popup shows instead of the built-in detail: the device's own — in `popup_cards` (a map
+// sensor → card), else on its line of `entities` — else the card's `popup_card`; null when there is none.
 export const erPopupCard = (config, stat) => {
-  const own = (config?.entities || []).find((e) => e && typeof e === "object" && e.entity === stat && e.popup_card && typeof e.popup_card === "object");
-  const card = own?.popup_card || config?.popup_card;
-  return card && typeof card === "object" && !Array.isArray(card) ? card : null;
+  const card = (c) => (c && typeof c === "object" && !Array.isArray(c) ? c : null);
+  const map = card(config?.popup_cards);
+  const own = (config?.entities || []).find((e) => e && typeof e === "object" && e.entity === stat && card(e.popup_card));
+  return card(map?.[stat]) || own?.popup_card || card(config?.popup_card);
 };
 
 // `value` with `$entity` and `$name` replaced by the device's in every string, however deep (keys are left alone).

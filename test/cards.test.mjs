@@ -557,6 +557,12 @@ test("popup_card: $entity and $name put in every string, however deep; the devic
   assert.equal(er.erPopupCard(config, "sensor.x").type, "a");
   assert.equal(er.erPopupCard({}, "sensor.x"), null);
   assert.equal(er.erPopupCard({ popup_card: "nope" }, "sensor.x"), null);
+  // popup_cards: a map sensor → card, which wins over the line of entities and the card's popup_card.
+  const map = { ...config, popup_cards: { "sensor.y": { type: "c" }, "sensor.x": { type: "d" }, "sensor.w": "nope" } };
+  assert.equal(er.erPopupCard(map, "sensor.y").type, "c");
+  assert.equal(er.erPopupCard(map, "sensor.x").type, "d");
+  assert.equal(er.erPopupCard(map, "sensor.z").type, "a");
+  assert.equal(er.erPopupCard({ popup_cards: { "sensor.w": "nope" } }, "sensor.w"), null);
 });
 
 test("chart periods: the hours of a day, the days of a week and of a month, the months of a year", () => {

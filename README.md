@@ -142,6 +142,7 @@ type: custom:energy-ranking-mini-card
 | `max_items` | number | `5` | Both: the devices listed (1 to 20); the others count in *Other* |
 | `tap_action` | string | `details` | Both: a tap on a device — `details` (its [detail popup](#device-detail)), `more-info` (Home Assistant's dialog) or `none`; the mini card's compact line opens more-info with `details` |
 | `popup_card` | map | | Both (YAML only): a Lovelace card shown in the detail popup instead of the built-in detail, `$entity` and `$name` replaced by the device's — see [Device detail](#device-detail) |
+| `popup_cards` | map | | Both (YAML only): a card of their own for some devices' popups — energy sensor → Lovelace card, the Energy dashboard's devices kept; wins over `popup_card` |
 | `price` | number | the Energy dashboard's price | Both: a fixed price per kWh |
 | `price_entity` | string | | Both: a price entity (sensor, `input_number`, `number`); with its statistics, each hour at its own price |
 | `cost_basis` | string | `consumption` | Both: the total cost — `consumption`, the home's consumption at the grid price (the devices with their own price at theirs), or `grid`, what the grid import costs (the bill; no cost on the *Other* line then) |
@@ -169,7 +170,7 @@ The Energy dashboard lets a device sit inside another (*Upstream device*, `inclu
 
 A tap on a device (a row, a device hanging under an upstream one, or its *Rest of…* line) opens its detail at the top of the card, over a veil: its rank and its share of the total, its trend and its rank in the period before, its kWh and cost today, this week and this month (the tab's tile outlined), a chart of the tab's period — by hour for a day, by day for a week or a month, by month for a year — with the whole period before dotted over it, its share of the home's consumption, and **History** and **More info** buttons. It closes on ✕, the veil, Escape, another tab, and as soon as the card leaves the screen. `tap_action: more-info` brings back Home Assistant's dialog, `tap_action: none` makes the rows still.
 
-`popup_card` (YAML only) puts any Lovelace card in the popup instead of the built-in detail, with `$entity` and `$name` replaced by the device's energy sensor and name in every text of its config, however deep. A device can have its own on its line of `entities`. [ha-utility-meter-card](https://github.com/juju35/ha-utility-meter-card) is a good fit, Home Assistant's `statistics-graph` too; a card type that is not installed shows Home Assistant's error card.
+`popup_card` (YAML only) puts any Lovelace card in the popup instead of the built-in detail, with `$entity` and `$name` replaced by the device's energy sensor and name in every text of its config, however deep. `popup_cards` gives some devices a card of their own (energy sensor → card) while the Energy dashboard's devices stay the source; a device's `popup_card` on its line of `entities` does too, but `entities` replaces the Energy dashboard's whole list, its upstream devices with it (set `included_in` again there). A *Rest of…* line has no entity: it always opens the built-in detail. [ha-utility-meter-card](https://github.com/juju35/ha-utility-meter-card) is a good fit, Home Assistant's `statistics-graph` too; a card type that is not installed shows Home Assistant's error card, and outside Home Assistant (no card helpers) the built-in detail shows.
 
 ```yaml
 type: custom:energy-ranking-card
@@ -177,14 +178,12 @@ popup_card:
   type: custom:utility-meter-card
   entity: $entity
   name: $name
-entities:
-  - sensor.washing_machine_energy
-  - entity: sensor.water_heater_energy
-    popup_card:
-      type: statistics-graph
-      entities: [$entity]
-      period: day
-      chart_type: bar
+popup_cards:
+  sensor.water_heater_energy:
+    type: statistics-graph
+    entities: [$entity]
+    period: day
+    chart_type: bar
 ```
 
 | Light | Dark |
