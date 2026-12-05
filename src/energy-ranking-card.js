@@ -270,21 +270,37 @@ class EnergyRankingCard extends RcCard {
       return null;
     };
     const ownPricing = new Map(Object.entries(src.own).map(([stat, p]) => [stat, pricingOf(p)]));
-    // What the devices with their own price change in the total cost: each one at the top of its chain of own prices.
-    let delta = 0;
+    const pricingFor = (id) => {
+      const own = ownOf(id);
+      return own ? ownPricing.get(own.stat) : pricing;
+    };
     const all = src.devices.map((dev) => {
       const name = erName(h, dev.stat, dev.name);
       const kind = erKind(`${name} ${dev.stat}`);
       const icon = h.states?.[dev.stat]?.attributes?.icon || h.entities?.[dev.stat]?.icon || kind.icon;
-      const rows = stats[dev.stat] || [];
-      const own = ownOf(dev.stat);
-      const m = measureRows(rows, own ? ownPricing.get(own.stat) : pricing);
-      if (show && own && src.own[dev.stat] && !ownOf(parentOf.get(dev.stat)) && m.cost != null) {
-        const atGrid = erCost(rows, range.start, range.end, pricing);
-        if (atGrid != null) delta += m.cost - atGrid;
-      }
-      return { id: dev.stat, name, icon, color: kind.color, ...m };
+      return { id: dev.stat, name, icon, color: kind.color, ...measureRows(stats[dev.stat] || [], pricingFor(dev.stat)) };
     });
+    // An upstream device's cost counts each downstream device at the downstream device's own price: its kWh at its
+    // own price, plus, for each direct downstream device, that device's cost minus the same kWh at the upstream price
+    // (nothing when they share a price). Deepest first, so a chain of prices adds up.
+    const byId = new Map(all.map((i) => [i.id, i]));
+    const kids = new Map();
+    for (const [child, parent] of parentOf) if (byId.has(parent)) kids.set(parent, [...(kids.get(parent) || []), child]);
+    const costAt = (id, at) => erCost(stats[id] || [], range.start, range.end, at);
+    const settled = new Set();
+    const settle = (id) => {
+      const item = byId.get(id);
+      if (settled.has(id)) return item.cost;
+      settled.add(id);
+      for (const child of kids.get(id) || []) {
+        const own = settle(child);
+        const atParent = costAt(child, pricingFor(id));
+        if (item.cost != null && own != null && atParent != null) item.cost += own - atParent;
+      }
+      if (item.cost != null) item.cost = Math.max(0, item.cost);
+      return item.cost;
+    };
+    if (show) for (const i of all) settle(i.id);
     const hide = c.hide_upstream === true;
     const ranked = all
       .filter((i) => i.kwh > 0 && !(hide && upstream.has(i.id)))
@@ -315,23 +331,31 @@ class EnergyRankingCard extends RcCard {
     const roots = all.filter((i) => !parentOf.has(i.id));
     const devs = { kwh: sum(roots, "kwh"), prev: sum(roots, "prev"), cost: show && roots.every((i) => i.cost != null) ? sum(roots, "cost") : null };
     let total = devs;
+    // The devices with a price of their own change the total cost by what they cost minus the same kWh at the main
+    // price; with `cost_basis: grid`, the total cost is instead what the grid import costs (the bill).
+    const delta = roots.reduce((d, i) => {
+      const atMain = costAt(i.id, pricing);
+      return i.cost != null && atMain != null ? d + i.cost - atMain : d;
+    }, 0);
+    const billed = c.cost_basis === "grid";
     if (src.plus.length) {
       const home = measureRows(erBalance(stats, src.plus, src.minus));
-      const cost = home.cost != null ? home.cost + delta : null;
+      const bill = billed ? measureRows(erBalance(stats, src.grid, [])).cost : null;
+      const cost = billed ? bill : home.cost != null ? home.cost + delta : null;
       total = {
         kwh: Math.max(home.kwh, devs.kwh),
         prev: Math.max(home.prev, devs.prev),
-        cost: cost != null && devs.cost != null ? Math.max(cost, devs.cost) : cost,
+        cost: !billed && cost != null && devs.cost != null ? Math.max(cost, devs.cost) : cost,
       };
     }
-    // What the devices do not measure, the ones beyond `max_items` included: the grid import minus the devices listed,
-    // each counted once — a device shown with its upstream device already inside it.
+    // What the devices do not measure, the ones beyond `max_items` included: the total minus the devices listed, each
+    // counted once — a device shown with its upstream device already inside it. No cost when the total is the bill.
     const shownIds = new Set(items.map((i) => i.id));
     const covered = items.filter((i) => !erHasAncestor(i.id, shownIds, parentOf));
     const shownKwh = sum(covered, "kwh");
     let other = null;
     if (c.show_other !== false && total.kwh - shownKwh > 0.005) {
-      const cost = total.cost != null && covered.every((i) => i.cost != null) ? Math.max(0, total.cost - sum(covered, "cost")) : null;
+      const cost = !billed && total.cost != null && covered.every((i) => i.cost != null) ? Math.max(0, total.cost - sum(covered, "cost")) : null;
       other = { kwh: total.kwh - shownKwh, cost };
     }
     return {
@@ -647,6 +671,10 @@ const erSchema = (booleans) => (lang) => [
   { name: "price", selector: { number: { min: 0, max: 10, step: 0.0001, mode: "box" } } },
   { name: "price_entity", selector: { entity: { domain: ["sensor", "input_number", "number"] } } },
   { name: "currency", selector: { text: {} } },
+  {
+    name: "cost_basis",
+    selector: { select: { mode: "dropdown", options: ["consumption", "grid"].map((value) => ({ value, label: rcT(ER_I18N, lang, `ed_cost_basis_${value}`) })) } },
+  },
   ...rcBooleans(...booleans),
   {
     name: "illustration_theme",
