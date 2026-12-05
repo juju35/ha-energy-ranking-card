@@ -603,7 +603,7 @@ test("a tap opens the device's detail at the top of the card: rank, share, trend
   assert.deepEqual(json(card._popEl.children[0].attrs), { "data-close": "" });
   assert.equal(card._box.inert, true, "the card under the veil is inert");
   const html = popup(card);
-  assert.match(html, /^\{"role":"dialog","aria-modal":"true","aria-label":"Water heater"\}/);
+  assert.match(html, /^\{"role":"dialog","aria-modal":"true","tabindex":"-1","aria-label":"Water heater"\}/);
   assert.match(html, /<div class="subt">#1 · 27% of total · Today<\/div>/);
   assert.match(html, /\+12% vs yesterday/);
   assert.match(html, /<div class="ptile on"><div class="k">Today<\/div><div class="v">3\.8 kWh<\/div><div class="s">€0\.74<\/div>/);
@@ -986,6 +986,20 @@ test("the popup's keyboard: Escape left to a dialog over it, Tab kept inside, th
   };
   let row = open(card, { id: "sensor.oven_energy" });
   assert.deepEqual(json(scrolled), [{ block: "nearest" }], "brought on screen, anchored at the top");
+  // From the keyboard (a click of detail 0) ✕ takes the focus; from a mouse or a finger, the dialog itself (no ring).
+  const focused = [];
+  const make1 = card._makeLayer;
+  card._makeLayer = function () {
+    make1.call(this);
+    this._popEls.pop.focus = () => focused.push("pop");
+    this._popEls.head.querySelector = (s) => (s === ".x" ? { focus: () => focused.push("x") } : null);
+  };
+  bindRows(card, [row]);
+  row.fn({ detail: 1 });
+  row.fn({ detail: 0 });
+  assert.deepEqual(focused, ["pop", "x"]);
+  card._makeLayer = make0;
+  row = open(card, { id: "sensor.oven_energy" });
   // Another card's more-info opened over it takes the key; so does a key some handler already used.
   er.window.fire("keydown", { key: "Escape", composedPath: () => [{ localName: "ha-more-info-dialog" }, { localName: "body" }] });
   er.window.fire("keydown", { key: "Escape", defaultPrevented: true, composedPath: () => [] });

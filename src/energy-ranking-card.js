@@ -569,8 +569,8 @@ class EnergyRankingCard extends RcCard {
     const tap = this._tap();
     if (tap !== "none")
       for (const b of root.querySelectorAll(".row[data-id], .kid[data-id]") || [])
-        b.addEventListener("click", () => (tap === "details" ? this._openPop({ id: b.dataset.id }) : rcMoreInfo(this, b.dataset.id)));
-    for (const b of root.querySelectorAll(".kid[data-rest]") || []) b.addEventListener("click", () => this._openPop({ rest: b.dataset.rest }));
+        b.addEventListener("click", (ev) => (tap === "details" ? this._openPop({ id: b.dataset.id }, ev?.detail > 0) : rcMoreInfo(this, b.dataset.id)));
+    for (const b of root.querySelectorAll(".kid[data-rest]") || []) b.addEventListener("click", (ev) => this._openPop({ rest: b.dataset.rest }, ev?.detail > 0));
     for (const b of root.querySelectorAll(".tab[data-p]") || [])
       b.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -602,7 +602,8 @@ class EnergyRankingCard extends RcCard {
     return this._box;
   }
 
-  _openPop(target) {
+  // `pointer`: opened by a mouse click or a tap (no focus ring on ✕ then: the dialog itself takes the focus).
+  _openPop(target, pointer = false) {
     this._closePop();
     this._pop = target;
     const token = (this._popToken = (this._popToken || 0) + 1);
@@ -626,7 +627,7 @@ class EnergyRankingCard extends RcCard {
     if (this._box) this._box.inert = true;
     // Anchored at the top of the card, and brought on screen when the card is taller than it (a low row on a phone).
     els.pop.scrollIntoView?.({ block: "nearest" });
-    els.head.querySelector?.(".x")?.focus?.({ preventScroll: true });
+    (pointer ? els.pop : els.head.querySelector?.(".x"))?.focus?.({ preventScroll: true });
   }
 
   // `restore`: dismissed (✕, the veil, Escape), the focus goes back to the device's line.
@@ -755,7 +756,7 @@ class EnergyRankingCard extends RcCard {
       for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
       return e;
     };
-    const els = { pop: div("pop", { role: "dialog", "aria-modal": "true" }), head: div("pop-h"), body: div("pop-b"), acts: div("acts") };
+    const els = { pop: div("pop", { role: "dialog", "aria-modal": "true", tabindex: "-1" }), head: div("pop-h"), body: div("pop-b"), acts: div("acts") };
     const first = div("guard", { tabindex: "0" });
     const last = div("guard", { tabindex: "0" });
     first.addEventListener("focus", () => [...els.acts.querySelectorAll("button")].at(-1)?.focus());
@@ -981,13 +982,15 @@ class EnergyRankingCard extends RcCard {
     :host { position: relative; }
     .paint { display: contents; }
     :host([popped]) ha-card { min-height: 420px; }
-    .layer { position: absolute; inset: 0; z-index: 5; overflow: hidden; border-radius: var(--ha-card-border-radius, 12px); container-type: inline-size; }
+    .layer { position: absolute; inset: var(--ha-card-border-width, 1px); z-index: 5; overflow: hidden; container-type: inline-size;
+             border-radius: calc(var(--ha-card-border-radius, 12px) - var(--ha-card-border-width, 1px)); }
     .scrim { position: absolute; inset: 0; background: color-mix(in srgb, #000 28%, transparent);
              -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px); }
     .layer.dk .scrim { background: color-mix(in srgb, #000 50%, transparent); }
     .pop { position: absolute; z-index: 1; top: 8px; left: 8px; right: 8px; max-height: calc(100% - 16px); overflow: auto; box-sizing: border-box;
            padding: 12px; border-radius: 14px; background: var(--card-background-color, #fff); color: var(--primary-text-color);
            box-shadow: 0 10px 30px rgba(0,0,0,.22), 0 0 0 1px var(--divider-color, rgba(127,127,127,.25)); animation: er-pop .18s ease-out; }
+    .pop:focus { outline: none; }
     .guard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     @keyframes er-pop { from { transform: translateY(-8px); opacity: 0; } }
     @media (prefers-reduced-motion: reduce) { .pop { animation: none; } }
