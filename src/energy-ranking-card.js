@@ -369,9 +369,15 @@ class EnergyRankingCard extends RcCard {
       return list.filter((i) => !erHasAncestor(i.id, shown, parentOf)).map((i) => ({ ...i, children: kids(i) }));
     };
     const rows = hide ? ranked : nest(ranked);
-    // Each row's rank in the period before, for its detail popup: by the kWh of the same stretch, none without any.
-    const before = rows.filter((i) => i.prev > 0).sort((a, b) => b.prev - a.prev || a.name.localeCompare(b.name));
-    for (const r of rows) r.prevRank = before.indexOf(r) + 1 || null;
+    // Each row's rank in the period before, for its detail popup: by the kWh of the same stretch, none without any,
+    // among every device that would have been a row then — those with nothing used this period too (a dryer run
+    // yesterday only), but not one inside another device counted already.
+    const pool = all.filter((i) => !(hide && upstream.has(i.id)));
+    const shown = new Set(ranked.map((i) => i.id));
+    const listed = new Set(pool.map((i) => i.id));
+    const top = pool.filter((i) => !erHasAncestor(i.id, shown.has(i.id) ? shown : listed, parentOf));
+    const before = top.filter((i) => i.prev > 0).sort((a, b) => b.prev - a.prev || a.name.localeCompare(b.name)).map((i) => i.id);
+    for (const r of rows) r.prevRank = before.indexOf(r.id) + 1 || null;
     const items = rows.slice(0, Math.max(1, Math.round(Number(c.max_items) || 5)));
     const sum = (list, k) => list.reduce((s, i) => s + (i[k] || 0), 0);
     // The total: the home's consumption as the Energy dashboard counts it — grid import, plus solar production and

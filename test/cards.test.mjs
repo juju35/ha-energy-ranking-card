@@ -710,3 +710,21 @@ test("popup_card: the card made by Home Assistant's helpers, the device put in, 
     delete er.window.loadCardHelpers;
   }
 });
+
+test("the rank before counts the devices that used nothing this period (a dryer run yesterday only)", async () => {
+  const prefs = {
+    energy_sources: PREFS.energy_sources,
+    device_consumption: [
+      { stat_consumption: "sensor.dryer", name: "Dryer" },
+      { stat_consumption: "sensor.water_heater_energy", name: "Water heater" },
+      { stat_consumption: "sensor.oven_energy", name: "Oven" },
+    ],
+  };
+  const specs = { "sensor.dryer": { cur: 0, prev: 5 }, "sensor.water_heater_energy": { cur: 3.8, prev: 3.4 }, "sensor.oven_energy": { cur: 1.6, prev: 2 }, "sensor.grid_import": { cur: 6, prev: 11 } };
+  const card = await make("energy-ranking-card", {}, makeHass({ prefs, specs }));
+  assert.deepEqual(json(card._items.items.map((i) => [i.name, i.prevRank])), [["Water heater", 2], ["Oven", 3]]);
+  // Inside an upstream device counted already, a device with nothing used does not take a rank of its own.
+  const nested = { ...prefs, device_consumption: [...prefs.device_consumption, { stat_consumption: "sensor.fan", name: "Fan", included_in_stat: "sensor.dryer" }] };
+  const two = await make("energy-ranking-card", {}, makeHass({ prefs: nested, specs: { ...specs, "sensor.fan": { cur: 0, prev: 9 } } }));
+  assert.deepEqual(json(two._items.items.map((i) => i.prevRank)), [2, 3]);
+});
