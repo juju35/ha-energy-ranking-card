@@ -26,8 +26,21 @@ export const fakeNode = () => ({
     this.listeners ||= {};
     this.listeners[type] = fn;
   },
+  attrs: {},
+  setAttribute(k, v) {
+    this.attrs = { ...this.attrs, [k]: String(v) };
+  },
   appendChild(el) {
-    this.children.push(el);
+    el.parentNode?.children && el.parentNode !== this && el.remove?.();
+    if (!this.children.includes(el)) this.children.push(el);
+    el.parentNode = this;
+  },
+  remove() {
+    if (this.parentNode?.children) this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+    this.parentNode = null;
+  },
+  contains(el) {
+    return el === this || this.children.some((c) => c === el || c.contains?.(el));
   },
 });
 
@@ -110,7 +123,7 @@ export const load = ({ now } = {}) => {
   const code = [read("shared"), ...cards.map((c) => `{\n${read(c)}}\n`)].join("\n");
   return vm.runInContext(
     `${code}
-    ({ RcCard, RC_I18N, ER_I18N, rcLang, erRange, erStep, erTz, erYearRows, erFromPrefs, erBalance, erSum, erCost, erPrices, erPriceScale, erTrend, erKind, erName, erFirstDay, customElements, window,
+    ({ RcCard, RC_I18N, ER_I18N, rcLang, erTapAction, erPopupCard, erKidsOf, erDescendants, erTariff, erSettled, erRestRows, erSubst, erEdges, erBuckets, erSeries, erRange, erStep, erTz, erYearRows, erFromPrefs, erBalance, erSum, erCost, erPrices, erPriceScale, erTrend, erKind, erName, erFirstDay, customElements, window,
        cards: Object.fromEntries(${JSON.stringify([...cards, "energy-ranking-mini-card"])}.map((t) => [t, customElements.get(t)])) })`,
     ctx,
   );

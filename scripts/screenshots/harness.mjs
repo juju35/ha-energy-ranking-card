@@ -81,7 +81,12 @@ export const pair = (file, extra = {}) => [
   { file: `${file}-dark`, theme: "dark", ...extra },
 ];
 
-export const launch = () => chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+// --disable-partial-raster: a repaint redraws whole tiles. With partial raster, only the changed area of a tile is
+// redrawn over its previous content, so an anti-aliased edge left on a half pixel (the GIFs' bars, stepped a quarter
+// pixel per frame) depends on which frames the compositor happened to draw before: the same frame came out with
+// different pixels from one run to the next, and the GIFs were committed again on every push.
+export const launch = () =>
+  chromium.launch({ args: ["--disable-partial-raster"], ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
 
 // A page ready to host a card: theme variables, the <ha-*> stand-ins and the card bundle loaded.
 // A new page per shot: the card's script declares top-level names, which cannot be evaluated twice in one page.
@@ -109,10 +114,10 @@ export const openServedPage = async (browser, { theme, width, icons = {}, script
   return page;
 };
 
-// Creates the card in the page, with `open` (a selector) clicked once rendered.
+// Creates the card in the page, with `open` (a selector) clicked once it is rendered (a row comes with the statistics).
 export const mountCard = (page, { tag, hass, config, dark = false, open = null }) =>
   page.evaluate(
-    ({ tag, hass, config, dark, open }) => {
+    async ({ tag, hass, config, dark, open }) => {
       const el = document.createElement(tag);
       el.setConfig({ type: `custom:${tag}`, ...config });
       el.hass = {
@@ -125,6 +130,7 @@ export const mountCard = (page, { tag, hass, config, dark = false, open = null }
       };
       document.getElementById("root").appendChild(el);
       // A mouse click (detail 1), not a keyboard one: no focus ring left in the shot.
+      for (let i = 0; open && !el.shadowRoot.querySelector(open) && i < 100; i++) await new Promise((r) => setTimeout(r, 20));
       if (open) el.shadowRoot.querySelector(open).dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, detail: 1 }));
     },
     { tag, hass, config, dark, open },

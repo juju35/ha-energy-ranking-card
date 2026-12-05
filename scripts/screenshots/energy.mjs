@@ -14,6 +14,8 @@ const SHOTS = [
   ["er-narrow", "energy-ranking-card", { scene: "day", width: 300 }],
   ["er-classic", "energy-ranking-card", { scene: "day", config: { illustration: false } }],
   ["er-upstream", "energy-ranking-card", { scene: "upstream" }],
+  // The detail popup of the device in the lead (#12), opened by a tap on its row.
+  ["er-detail", "energy-ranking-card", { scene: "detail", open: '.row[data-id="sensor.water_heater_energy"]' }],
   ["er-mini-day", "energy-ranking-mini-card", { scene: "day" }],
   ["er-mini-zoom", "energy-ranking-mini-card", { scene: "day", open: ".zoom", zoom: true }],
 ];

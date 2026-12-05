@@ -17,21 +17,21 @@ const NAMES = {
   "sensor.access_points_energy": "Access points",
 };
 
+// Today: more than yesterday.
+const DAY = {
+  "sensor.water_heater_energy": [3.8, 3.4],
+  "sensor.washing_machine_energy": [2.1, 2.1],
+  "sensor.oven_energy": [1.6, 2.0],
+  "sensor.fridge_energy": [1.2, 1.2],
+  "sensor.air_conditioner_energy": [0.9, 1.1],
+  "sensor.desk_pc_energy": [0.7, 0.6],
+  "sensor.grid_import": [14.2, 12.7],
+};
+
 // `scene`: day (more than yesterday), week (less than last week), month (about the same), none (nothing measured).
 // Each statistic: [kWh in the current stretch, kWh in the same stretch before].
 const SCENES = {
-  day: {
-    period: "day",
-    specs: {
-      "sensor.water_heater_energy": [3.8, 3.4],
-      "sensor.washing_machine_energy": [2.1, 2.1],
-      "sensor.oven_energy": [1.6, 2.0],
-      "sensor.fridge_energy": [1.2, 1.2],
-      "sensor.air_conditioner_energy": [0.9, 1.1],
-      "sensor.desk_pc_energy": [0.7, 0.6],
-      "sensor.grid_import": [14.2, 12.7],
-    },
-  },
+  day: { period: "day", specs: DAY },
   week: {
     period: "week",
     specs: {
@@ -57,6 +57,11 @@ const SCENES = {
     },
   },
   none: { period: "day", specs: {} },
+  // The water heater's detail popup (#12): its own kWh for today, this week and this month.
+  detail: {
+    period: "day",
+    specs: { ...DAY, "sensor.water_heater_energy": { day: [3.8, 3.4], week: [21.4, 24.0], month: [96.1, 94.0] } },
+  },
   // A UPS powering a server, a switch and the access points (the Energy dashboard's upstream device).
   upstream: {
     period: "day",
@@ -81,8 +86,9 @@ const SCENES = {
 };
 
 // The page's clock and the card's callWS, as script source: window.Date fixed, window.__ws answering the Energy
-// dashboard's settings and the statistics from the specs put on the hass object (`this.__specs`), spread evenly over
-// the hours of each stretch.
+// dashboard's settings and the statistics from the specs put on the hass object (`this.__specs`, [current, before],
+// or one such pair per period), spread over the hours of each stretch along a day's profile (a morning and an
+// evening peak); the stretch before goes on to the end of its period at the same pace, for the detail's dotted line.
 export const pageScript = () => `(() => {
   const N = ${NOW};
   const R = Date;
@@ -91,16 +97,42 @@ export const pageScript = () => `(() => {
     static now() { return N; }
   };
   const H = 3600000;
+  const kindOf = (from, to) => (to - from <= 2 * 86400000 ? "day" : to - from <= 14 * 86400000 ? "week" : "month");
   const startOf = (from, to) => {
     const d = new R(to);
     const today = new R(d.getFullYear(), d.getMonth(), d.getDate());
-    if (to - from <= 2 * 86400000) return today.getTime();
-    if (to - from <= 14 * 86400000) return new R(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7)).getTime();
+    if (kindOf(from, to) === "day") return today.getTime();
+    if (kindOf(from, to) === "week") return new R(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7)).getTime();
     return new R(d.getFullYear(), d.getMonth(), 1).getTime();
   };
-  const spread = (from, to, total) => {
+  const PROFILE = [3, 2, 2, 2, 2, 3, 8, 12, 9, 5, 4, 4, 5, 4, 4, 4, 5, 8, 11, 12, 10, 7, 5, 4];
+  const weight = (t) => PROFILE[new R(t).getHours()];
+  // \`total\` over [from, upTo), the hours on to \`to\` at the same pace.
+  const spread = (from, to, total, upTo = to) => {
     const n = Math.max(1, Math.round((to - from) / H));
-    return Array.from({ length: n }, (_, i) => ({ start: from + i * H, end: from + (i + 1) * H, change: total / n }));
+    const hours = Array.from({ length: n }, (_, i) => from + i * H);
+    const sum = hours.filter((t) => t < upTo).reduce((s, t) => s + weight(t), 0) || 1;
+    return hours.map((t) => ({ start: t, end: t + H, change: (total * weight(t)) / sum }));
+  };
+  // A device with one pair per period, asked for from last month's start (the detail popup's single request): the
+  // stretches laid end to end — last month, this month to last week, last week, this week to yesterday, yesterday,
+  // today — so that today, this week and this month each sum to their own figure, and yesterday goes on to its end.
+  const nested = (v, from, to) => {
+    const d = new R(to);
+    const back = (d.getDay() + 6) % 7;
+    const day = new R(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const yday = new R(d.getFullYear(), d.getMonth(), d.getDate() - 1).getTime();
+    const week = new R(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime();
+    const pweek = new R(d.getFullYear(), d.getMonth(), d.getDate() - back - 7).getTime();
+    const month = new R(d.getFullYear(), d.getMonth(), 1).getTime();
+    const sum = (rows) => rows.reduce((s, r) => s + r.change, 0);
+    const lastMonth = spread(from, month, v.month[1], Math.min(month, from + (to - month)));
+    const lastWeek = spread(pweek, week, v.week[1], pweek + (to - week));
+    const yesterday = spread(yday, day, v.day[1], yday + (to - day));
+    const today = spread(day, to, v.day[0]);
+    const thisWeek = spread(week, yday, v.week[0] - v.day[0] - sum(yesterday));
+    const thisMonth = spread(month, pweek, v.month[0] - v.week[0] - sum(lastWeek));
+    return [...lastMonth, ...thisMonth, ...lastWeek, ...thisWeek, ...yesterday, ...today];
   };
   window.__ws = async function (msg) {
     if (msg.type === "energy/get_prefs") return this.__prefs;
@@ -110,8 +142,13 @@ export const pageScript = () => `(() => {
     const prevEnd = Math.min(start, from + (to - start));
     const out = {};
     for (const id of msg.statistic_ids) {
-      const s = this.__specs[id];
-      if (s) out[id] = [...spread(from, prevEnd, s[1]), ...spread(start, to, s[0])];
+      const v = this.__specs[id];
+      if (v && !Array.isArray(v) && kindOf(from, to) === "month") {
+        out[id] = nested(v, from, to);
+        continue;
+      }
+      const s = Array.isArray(v) ? v : v?.[kindOf(from, to)];
+      if (s) out[id] = [...spread(from, start, s[1], prevEnd), ...spread(start, to, s[0])];
     }
     return out;
   };

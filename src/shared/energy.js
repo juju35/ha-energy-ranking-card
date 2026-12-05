@@ -137,13 +137,19 @@ export const erFromPrefs = (prefs) => {
 // by start, never below zero (solar production read a little after the export it fed, for instance).
 export const erBalance = (stats, plus, minus) => {
   const by = new Map();
-  const put = (id, sign) => {
-    for (const r of stats?.[id] || []) if (Number.isFinite(r.change)) by.set(r.start, (by.get(r.start) || 0) + sign * r.change);
-  };
-  for (const id of plus || []) put(id, 1);
-  for (const id of minus || []) put(id, -1);
-  return [...by].map(([start, change]) => ({ start, change: Math.max(0, change) })).sort((a, b) => a.start - b.start);
+  for (const id of plus || []) erAddRows(by, stats?.[id]);
+  for (const id of minus || []) erAddRows(by, stats?.[id], -1);
+  return erRowsOf(by);
 };
+
+// `rows` added to `by` (a Map start → kWh), times `sign`.
+export const erAddRows = (by, rows, sign = 1) => {
+  for (const r of rows || []) if (Number.isFinite(r.change)) by.set(r.start, (by.get(r.start) || 0) + sign * r.change);
+  return by;
+};
+
+// A Map start → kWh as statistics rows in time order, none below zero.
+export const erRowsOf = (by) => [...by].map(([start, change]) => ({ start, change: Math.max(0, change) })).sort((a, b) => a.start - b.start);
 
 // The devices whose consumption is already inside another listed device's (its upstream, `parent`), and those holding
 // some: `nested` (Set of child stats) and `upstream` (Set of parent stats). A parent not listed is ignored.
@@ -162,6 +168,65 @@ export const erNesting = (devices) => {
     if (!p) parentOf.set(d.stat, d.parent);
   }
   return { parentOf, nested: new Set(parentOf.keys()), upstream: new Set(parentOf.values()) };
+};
+
+// The direct downstream devices of each upstream device, from `parentOf` (erNesting): Map parent → [child].
+export const erKidsOf = (parentOf) => {
+  const kids = new Map();
+  for (const [child, parent] of parentOf) kids.set(parent, [...(kids.get(parent) || []), child]);
+  return kids;
+};
+
+// Every device under `stat`, however deep (`kidsOf`: erKidsOf).
+export const erDescendants = (stat, kidsOf) => {
+  const out = [];
+  const stack = [...(kidsOf.get(stat) || [])];
+  while (stack.length) {
+    const id = stack.pop();
+    out.push(id);
+    stack.push(...(kidsOf.get(id) || []));
+  }
+  return out;
+};
+
+// The price of a device (`device_prices`, #10): its own, else its closest upstream device's, else `main`.
+export const erTariff = (stat, parentOf, own, main) => {
+  for (let p = stat; p; p = parentOf.get(p)) if (own?.[p]) return own[p];
+  return main;
+};
+
+// A device's cost over [from, to) with each downstream device at its own price (#10): its kWh at its price (`pricingFor`,
+// id → { prices, fixed }), plus, for each direct downstream device, that device's cost (the same way) minus the same
+// kWh at the upstream price — nothing when they share a price. Null without a price; never below zero.
+export const erSettled = (stat, stats, from, to, kidsOf, pricingFor) => {
+  const at = pricingFor(stat);
+  let cost = erCost(stats?.[stat] || [], from, to, at);
+  if (cost == null) return null;
+  for (const child of kidsOf.get(stat) || []) {
+    const own = erSettled(child, stats, from, to, kidsOf, pricingFor);
+    const atParent = erCost(stats?.[child] || [], from, to, at);
+    if (own != null && atParent != null) cost += own - atParent;
+  }
+  return Math.max(0, cost);
+};
+
+// The rest of upstream device `stat`, row by row: its rows minus what its direct downstream devices measure, all of
+// them, whatever the ranking shows — each one's own rows, or what hangs under it where that is more (a meter of its own
+// with nothing at that hour). Never below zero.
+export const erRestRows = (stats, stat, kidsOf) => {
+  const under = (id, sign) => {
+    const by = new Map();
+    for (const child of kidsOf.get(id) || []) for (const [t, v] of covered(child)) by.set(t, (by.get(t) || 0) + sign * v);
+    return by;
+  };
+  const covered = (id) => {
+    const map = erAddRows(new Map(), stats?.[id]);
+    for (const [t, v] of under(id, 1)) if (v > (map.get(t) || 0)) map.set(t, v);
+    return map;
+  };
+  const rest = erAddRows(new Map(), stats?.[stat]);
+  for (const [t, v] of under(stat, -1)) rest.set(t, (rest.get(t) || 0) + v);
+  return erRowsOf(rest);
 };
 
 // The closest ancestor of `stat` found in `among` (a Set), or null.
@@ -249,4 +314,55 @@ export const erName = (hass, stat, given) => {
   const reg = hass?.entities?.[stat];
   const dev = reg?.device_id ? hass?.devices?.[reg.device_id] : null;
   return dev?.name_by_user || dev?.name || hass?.states?.[stat]?.attributes?.friendly_name || stat;
+};
+
+// ── Device detail (#12) ──────────────────────────────────────────────────────
+// What a tap on a device does (`tap_action`): its detail popup (the default), Home Assistant's more-info, or nothing.
+// Home Assistant's own form (`{ action: more-info }`) is read too.
+export const ER_TAPS = ["details", "more-info", "none"];
+export const erTapAction = (v) => {
+  const a = v && typeof v === "object" ? v.action : v;
+  return ER_TAPS.includes(a) ? a : "details";
+};
+
+// The Lovelace card a device's popup shows instead of the built-in detail: the device's own — in `popup_cards` (a map
+// sensor → card), else on its line of `entities` — else the card's `popup_card`; null when there is none.
+export const erPopupCard = (config, stat) => {
+  const card = (c) => (c && typeof c === "object" && !Array.isArray(c) ? c : null);
+  const map = card(config?.popup_cards);
+  const own = (config?.entities || []).find((e) => e && typeof e === "object" && e.entity === stat && card(e.popup_card));
+  return card(map?.[stat]) || own?.popup_card || card(config?.popup_card);
+};
+
+// `value` with `$entity` and `$name` replaced by the device's in every string, however deep (keys are left alone).
+export const erSubst = (value, vars) => {
+  if (typeof value === "string") return value.replace(/\$(entity|name)\b/g, (m, k) => vars[k] ?? m);
+  if (Array.isArray(value)) return value.map((v) => erSubst(v, vars));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, erSubst(v, vars)]));
+  return value;
+};
+
+// The edges of a chart's bars from `start` (a period's first midnight in `tz`): the hours of a day, the days of a week
+// or of a month, the months of a year; one more edge than bars.
+export const erEdges = (period, start, tz) => {
+  const w = erWall(start, tz);
+  if (period === "year") return Array.from({ length: 13 }, (_, i) => erDayStart(w.y, i, 1, tz));
+  if (period === "month") return Array.from({ length: new Date(w.y, w.m + 1, 0).getDate() + 1 }, (_, i) => erDayStart(w.y, w.m, w.d + i, tz));
+  if (period === "week") return Array.from({ length: 8 }, (_, i) => erDayStart(w.y, w.m, w.d + i, tz));
+  const end = erDayStart(w.y, w.m, w.d + 1, tz);
+  const edges = [];
+  for (let t = start; t < end; t += 3600000) edges.push(t);
+  return [...edges, end];
+};
+
+// The kWh of `rows` in each bar between `edges`; null for a bar that starts at or after `upTo` (still to come).
+export const erBuckets = (rows, edges, upTo = Number.POSITIVE_INFINITY) =>
+  edges.slice(0, -1).map((from, i) => (from >= upTo ? null : erSum(rows, from, edges[i + 1])));
+
+// A device's chart over a period (`range`: erRange): its bars so far (`cur`, null for the bars to come), the whole
+// period before (`prev`, drawn dotted), and the bar of the moment (`now`, the last one begun).
+export const erSeries = (period, rows, range, tz) => {
+  const edges = erEdges(period, range.start, tz);
+  const now = edges.findIndex((t, i) => i < edges.length - 1 && range.end > t && range.end <= edges[i + 1]);
+  return { edges, cur: erBuckets(rows, edges, range.end), prev: erBuckets(rows, erEdges(period, range.prev, tz), range.start), now };
 };
