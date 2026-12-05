@@ -101,24 +101,48 @@ export const erYearRows = (daily, hourly, range) => [
 ];
 
 // The sensors and the price of the Energy dashboard's settings (energy/get_prefs): its individual devices, the grid
-// import statistics (the old `flow_from` list or the newer single source), and the grid's price.
+// import statistics (the old `flow_from` list or the newer single source), the grid's price, and what the home's
+// consumption is made of, as the Energy dashboard counts it (#10): `plus` (grid import, solar production, battery
+// discharge) and `minus` (grid export, battery charge).
 export const erFromPrefs = (prefs) => {
   const devices = (prefs?.device_consumption || [])
     .filter((d) => d?.stat_consumption)
     // `included_in_stat`: the upstream device whose meter already counts this one (a UPS and what it powers).
     .map((d) => ({ stat: d.stat_consumption, name: d.name || "", parent: d.included_in_stat || null }));
   const grid = [];
+  const plus = [];
+  const minus = [];
+  const add = (list, id) => id && !list.includes(id) && list.push(id);
   let price = null;
   for (const src of prefs?.energy_sources || []) {
+    if (src?.type === "solar") add(plus, src.stat_energy_from);
+    if (src?.type === "battery") {
+      add(plus, src.stat_energy_from);
+      add(minus, src.stat_energy_to);
+    }
     if (src?.type !== "grid") continue;
+    for (const f of [...(src.flow_to || []), src]) add(minus, f?.stat_energy_to);
     for (const f of [...(src.flow_from || []), src]) {
-      if (f?.stat_energy_from && !grid.includes(f.stat_energy_from)) grid.push(f.stat_energy_from);
+      add(grid, f?.stat_energy_from);
+      add(plus, f?.stat_energy_from);
       if (price) continue;
       if (f?.entity_energy_price) price = { entity: f.entity_energy_price };
       else if (Number.isFinite(f?.number_energy_price)) price = { value: f.number_energy_price };
     }
   }
-  return { devices, grid, price };
+  return { devices, grid, price, plus, minus };
+};
+
+// The home's consumption hour by hour (or day by day): the rows of the `plus` statistics minus those of `minus`, start
+// by start, never below zero (solar production read a little after the export it fed, for instance).
+export const erBalance = (stats, plus, minus) => {
+  const by = new Map();
+  const put = (id, sign) => {
+    for (const r of stats?.[id] || []) if (Number.isFinite(r.change)) by.set(r.start, (by.get(r.start) || 0) + sign * r.change);
+  };
+  for (const id of plus || []) put(id, 1);
+  for (const id of minus || []) put(id, -1);
+  return [...by].map(([start, change]) => ({ start, change: Math.max(0, change) })).sort((a, b) => a.start - b.start);
 };
 
 // The devices whose consumption is already inside another listed device's (its upstream, `parent`), and those holding

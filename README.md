@@ -113,6 +113,12 @@ total_entity: sensor.linky_energy
 price_entity: sensor.nordpool_kwh_fr_eur
 max_items: 6
 
+# The Energy dashboard's devices, two of them on cheaper tariffs
+type: custom:energy-ranking-card
+device_prices:
+  sensor.heat_pump_energy: 0.22
+  sensor.wallbox_energy: sensor.ev_tariff_price
+
 # Two lines on a phone dashboard
 type: custom:energy-ranking-mini-card
 ```
@@ -121,14 +127,15 @@ type: custom:energy-ranking-mini-card
 |---|---|---|---|
 | `title` | string | `Top consumers` | Both: card title |
 | `show_title` | boolean | `true` | Both: show the title |
-| `show_subtitle` | boolean | `true` | Both: the period, the total kWh and the total cost under the title |
+| `show_subtitle` | boolean | `true` | Both: the period, the home's total consumption over it and its cost under the title |
 | `navigation_path` | string | | Both: a tap on the header opens this dashboard path |
 | `period` | string | `day` | Both: the period shown first — `day`, `week`, `month` or `year` |
 | `entities` | list | the Energy dashboard's devices | Both: energy sensors to rank; an item can be `{ entity, name, included_in }` (YAML only — `included_in`: the upstream sensor that already counts this one) |
-| `total_entity` | string | the Energy dashboard's grid import | Both: the total consumption, whose part the devices do not measure is the *Other* line |
+| `total_entity` | string | the Energy dashboard's home consumption | Both: the total consumption, whose part the devices do not measure is the *Other* line |
 | `max_items` | number | `5` | Both: the devices listed (1 to 20); the others count in *Other* |
 | `price` | number | the Energy dashboard's price | Both: a fixed price per kWh |
 | `price_entity` | string | | Both: a price entity (sensor, `input_number`, `number`); with its statistics, each hour at its own price |
+| `device_prices` | map | | Both (YAML only): a price of their own for some devices — energy sensor → price per kWh or price entity; a downstream device takes its upstream device's price, the others keep the main one |
 | `currency` | string | Home Assistant's | Both: the currency of the costs (`EUR`, `USD`…) |
 | `show_tabs` | boolean | `true` | Both: the Day / Week / Month / Year tabs |
 | `show_other` | boolean | `true` | Both: the *Other and unmeasured* line |
@@ -185,8 +192,9 @@ The Energy dashboard lets a device sit inside another (*Upstream device*, `inclu
 - **Statistics**: Home Assistant's long-term statistics (`recorder/statistics_during_period`), hourly, in kWh, from the start of the previous period to now — asked for once the card is on screen, again every 5 minutes and at once for another tab
 - **Periods**: today from midnight, this week from its first day (Home Assistant's first weekday setting, Monday otherwise), this month from the 1st, this year from 1 January; days start at midnight in Home Assistant's time zone (the browser's if your profile asks for it), as on the Energy dashboard. The year is read from daily statistics, except today and the same day last year, read hour by hour so that both years stop at the same time of day; its whole days are priced at each day's mean price (a price entity's statistics), not hour by hour. The trend compares with the same stretch of the period before (yesterday up to the same hour, and so on), cut at the previous month's end
 - **Trend**: more than 5 % up is *up*, more than 5 % down is *down*, in between *stable*; a device with nothing before is *new*
-- **Cost**: each hour's kWh at that hour's price — the mean of the price entity's statistics, else the last one known, else its state or the fixed price; a price in €/MWh is divided by 1000, in cents by 100
-- **Other and unmeasured**: the total (the grid import, or `total_entity`) minus the devices listed; never below zero (solar production can make the grid import smaller than what the devices use)
+- **Cost**: each hour's kWh at that hour's price — the mean of the price entity's statistics, else the last one known, else its state or the fixed price; a price in €/MWh is divided by 1000, in cents by 100. A device listed in `device_prices` (or hanging under one) is priced at its own price, and the total cost counts it at that price
+- **Total and subtitle**: the period, the home's consumption and its cost. The consumption is counted as on the Energy dashboard — grid import, plus solar production and battery discharge, minus grid export and battery charge, hour by hour — or read from `total_entity`; never less than the devices that no other listed device counts (the total when there is no grid meter)
+- **Other and unmeasured**: the total minus the devices listed; never below zero
 - **Header icon**: in the status colour — amber when the total is up, green when it is down, blue when stable, grey with no data
 - **Read only**: the card calls no action
 
