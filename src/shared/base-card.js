@@ -126,7 +126,8 @@ export class RcCard extends HTMLElement {
     const active = this._byPointer ? null : this.shadowRoot.activeElement;
     const focused = active?.dataset?.id;
     const focusKey = active?.dataset?.k;
-    this.shadowRoot.innerHTML = `
+    // A card may paint into a part of its shadow root (`_paintTarget`), keeping what sits beside it across redraws.
+    (this._paintTarget?.() || this.shadowRoot).innerHTML = `
       <style>${RC_BASE_STYLES}${this.constructor.styles}</style>
       <ha-card class="lvl-${level}${extraClass}${this._tiles() ? " layout-tiles" : ""}">
         ${head}

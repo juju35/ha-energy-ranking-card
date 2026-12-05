@@ -11,6 +11,9 @@ const ER_LOOP = 2.4;
 // The colour of each status: more than the period before, less, about the same (or nothing before), nothing yet.
 const ER_COLORS = { up: "#c77700", down: "#2f9e44", flat: "#1c7ed6", none: "#8a929c" };
 
+// The dialogs that take Escape for themselves when they open over the card's detail popup (#12).
+const ER_DIALOGS = /^(ha-dialog|ha-md-dialog|ha-adaptive-dialog|ha-more-info-dialog|dialog)$/i;
+
 // ── Banner ───────────────────────────────────────────────────────────────────
 // The illustrated header's scene, drawn to the banner's right edge: four bars rising to the right, the tallest in the
 // status colour, and a lightning bolt. The bars rise and fall in turn and the bolt flickers (SVG animations, one
@@ -309,44 +312,25 @@ class EnergyRankingCard extends RcCard {
     };
     // Upstream devices (the Energy dashboard's `included_in_stat`): their downstream devices are inside their meter (#3).
     const { parentOf, upstream } = erNesting(src.devices);
+    const kidsOf = erKidsOf(parentOf);
     // A device's own price (`device_prices`, #10): its own, else the closest upstream device's, else the grid's.
-    const ownOf = (id) => {
-      for (let p = id; p; p = parentOf.get(p)) if (src.own[p]) return { stat: p, price: src.own[p] };
-      return null;
-    };
-    const ownPricing = new Map(Object.entries(src.own).map(([stat, p]) => [stat, pricingOf(p)]));
+    const tariffOf = (id) => erTariff(id, parentOf, src.own, src.price);
+    const pricings = new Map();
     const pricingFor = (id) => {
-      const own = ownOf(id);
-      return own ? ownPricing.get(own.stat) : pricing;
+      const p = tariffOf(id);
+      if (!pricings.has(p)) pricings.set(p, p === src.price ? pricing : pricingOf(p));
+      return pricings.get(p);
     };
+    // What the detail popup needs to read its device's other periods the same way (#12).
+    this._ctx = { parentOf, kidsOf, tariffOf };
     const all = src.devices.map((dev) => {
       const name = erName(h, dev.stat, dev.name);
       const kind = erKind(`${name} ${dev.stat}`);
       const icon = h.states?.[dev.stat]?.attributes?.icon || h.entities?.[dev.stat]?.icon || kind.icon;
-      // `tariff`: the price its detail popup counts its other periods at.
-      return { id: dev.stat, name, icon, color: kind.color, tariff: ownOf(dev.stat)?.price || src.price, ...measureRows(stats[dev.stat] || [], pricingFor(dev.stat)) };
+      return { id: dev.stat, name, icon, color: kind.color, ...measureRows(stats[dev.stat] || [], pricingFor(dev.stat)) };
     });
-    // An upstream device's cost counts each downstream device at the downstream device's own price: its kWh at its
-    // own price, plus, for each direct downstream device, that device's cost minus the same kWh at the upstream price
-    // (nothing when they share a price). Deepest first, so a chain of prices adds up.
-    const byId = new Map(all.map((i) => [i.id, i]));
-    const kids = new Map();
-    for (const [child, parent] of parentOf) if (byId.has(parent)) kids.set(parent, [...(kids.get(parent) || []), child]);
-    const costAt = (id, at) => erCost(stats[id] || [], range.start, range.end, at);
-    const settled = new Set();
-    const settle = (id) => {
-      const item = byId.get(id);
-      if (settled.has(id)) return item.cost;
-      settled.add(id);
-      for (const child of kids.get(id) || []) {
-        const own = settle(child);
-        const atParent = costAt(child, pricingFor(id));
-        if (item.cost != null && own != null && atParent != null) item.cost += own - atParent;
-      }
-      if (item.cost != null) item.cost = Math.max(0, item.cost);
-      return item.cost;
-    };
-    if (show) for (const i of all) settle(i.id);
+    // An upstream device's cost counts each downstream device at the downstream device's own price (erSettled).
+    if (show) for (const i of all) i.cost = erSettled(i.id, stats, range.start, range.end, kidsOf, pricingFor);
     const hide = c.hide_upstream === true;
     const ranked = all
       .filter((i) => i.kwh > 0 && !(hide && upstream.has(i.id)))
@@ -389,7 +373,7 @@ class EnergyRankingCard extends RcCard {
     // The devices with a price of their own change the total cost by what they cost minus the same kWh at the main
     // price; with `cost_basis: grid`, the total cost is instead what the grid import costs (the bill).
     const delta = roots.reduce((d, i) => {
-      const atMain = costAt(i.id, pricing);
+      const atMain = erCost(stats[i.id] || [], range.start, range.end, pricing);
       return i.cost != null && atMain != null ? d + i.cost - atMain : d;
     }, 0);
     const billed = c.cost_basis === "grid";
@@ -601,52 +585,84 @@ class EnergyRankingCard extends RcCard {
   // A tap on a device opens its detail at the top of the card, over a veil: its rank, share and trend, its Today /
   // This week / This month, a chart of the period against the one before and its share of the home — or the card of
   // `popup_card` with the device put in. It closes on ✕, the veil, Escape, a tab, a new config, and as soon as the
-  // card leaves the screen, doing nothing else. It lives outside the card's markup, put back after each redraw.
+  // card leaves the screen, doing nothing else. It lives in a layer beside ha-card in the shadow root, which the
+  // card's redraws never touch (_paintTarget): an embedded card stays connected, the popup keeps its scroll and focus.
+
+  // Where _paint writes the card: a box of its own (display: contents), so that the popup's layer, its sibling,
+  // outlives every redraw.
+  _paintTarget() {
+    const sr = this.shadowRoot;
+    if (!this._box || this._box.parentNode !== sr) {
+      sr.innerHTML = "";
+      this._box = document.createElement("div");
+      this._box.className = "paint";
+      sr.appendChild(this._box);
+      if (this._popEl) sr.appendChild(this._popEl);
+    }
+    return this._box;
+  }
+
   _openPop(target) {
     this._closePop();
     this._pop = target;
     const token = (this._popToken = (this._popToken || 0) + 1);
+    // Escape anywhere closes it, unless a dialog opened over it (another card's more-info…) takes the key for itself;
+    // Escape inside it is handled by the layer (_makeLayer).
     this._onPopKey ??= (ev) => {
-      if (ev.key !== "Escape" || !this._pop) return;
-      ev.stopPropagation();
-      this._closePop();
+      if (ev.key !== "Escape" || !this._pop || ev.defaultPrevented) return;
+      if ((ev.composedPath?.() || []).some((n) => ER_DIALOGS.test(n?.localName || ""))) return;
+      this._closePop(true);
     };
-    window.addEventListener("keydown", this._onPopKey, true);
+    window.addEventListener("keydown", this._onPopKey);
     const found = target.id && this._popTarget(this._items);
     const conf = found && erPopupCard(this._config, target.id);
+    this._embedMode = !!conf;
     if (conf) this._makeEmbed(erSubst(conf, { entity: target.id, name: found.item.name }), token);
     else this._fetchPop(token);
     this._drawPop(this._items);
-    this._popEl?.querySelector?.(".x")?.focus?.({ preventScroll: true });
+    const els = this._popEls;
+    if (!els) return;
+    // Modal: the card under the veil leaves the focus order (the popup keeps Tab inside it too, see _makeLayer).
+    if (this._box) this._box.inert = true;
+    // Anchored at the top of the card, and brought on screen when the card is taller than it (a low row on a phone).
+    els.pop.scrollIntoView?.({ block: "nearest" });
+    els.head.querySelector?.(".x")?.focus?.({ preventScroll: true });
   }
 
-  _closePop() {
-    if (this._onPopKey) window.removeEventListener("keydown", this._onPopKey, true);
+  // `restore`: dismissed (✕, the veil, Escape), the focus goes back to the device's line.
+  _closePop(restore = false) {
+    if (this._onPopKey) window.removeEventListener("keydown", this._onPopKey);
     if (!this._pop && !this._popEl) return;
+    const was = this._pop;
     this._pop = null;
     this._popData = null;
     this._popToken = (this._popToken || 0) + 1;
     this._embed?.remove?.();
     this._embed = null;
+    this._embedMode = false;
     this._popEl?.remove?.();
     this._popEl = null;
-    this._popSig = null;
-    this.shadowRoot?.querySelector?.("ha-card")?.classList?.remove("popped");
+    this._popEls = null;
+    this._detail = null;
+    if (this._box) this._box.inert = false;
+    this.toggleAttribute?.("popped", false);
+    if (!restore || !was) return;
+    const lines = this.shadowRoot?.querySelectorAll?.(".row[data-id], .kid[data-id], .kid[data-rest]") || [];
+    [...lines].find((b) => (was.rest ? b.dataset.rest === was.rest : b.dataset.id === was.id))?.focus?.({ preventScroll: true });
   }
 
-  // The device of the popup in the ranking: its row (or the rest of an upstream device), its rank among the rows,
-  // its upstream device; null once it is no longer shown.
+  // The device of the popup in the ranking: its row (or the rest of an upstream device, `rest`), its rank among the
+  // rows, its upstream device; null once it is no longer shown.
   _popTarget(m) {
     const pop = this._pop;
     if (!pop || m?.state !== "ok") return null;
     const find = (list, parent) => {
       for (const [n, i] of list.entries()) {
         if (i.rest) continue;
-        if (pop.id && i.id === pop.id) return { item: i, rank: parent ? null : n + 1, parent };
+        if (pop.id && i.id === pop.id) return { item: i, rank: parent ? null : n + 1, parent, rest: false };
         if (pop.rest && i.id === pop.rest) {
           const rest = i.children?.find((k) => k.rest);
-          const kids = i.children.filter((k) => !k.rest).map((k) => k.id);
-          return rest && { item: { ...rest, name: this._t("kid_rest", { name: i.name }), icon: "mdi:dots-horizontal", color: "#8a929c", tariff: i.tariff }, rank: null, parent: i, kids };
+          return rest ? { item: { ...rest, name: this._t("kid_rest", { name: i.name }), icon: "mdi:dots-horizontal", color: "#8a929c" }, rank: null, parent: i, rest: true } : null;
         }
         const deep = find(i.children || [], i);
         if (deep) return deep;
@@ -656,32 +672,53 @@ class EnergyRankingCard extends RcCard {
     return find(m.items, null);
   }
 
-  // The statistics of the popup's device: each period's stretch and the one before, hour by hour (so that its cost
-  // follows an hourly price), and month by month for the year; the rest of an upstream device is the upstream device
-  // minus what hangs under it.
+  // The statistics of the popup's device, in one request hour by hour from the earliest stretch before (last month's
+  // start): the day, the week, the month and the stretch before each, so that its cost follows an hourly price; month
+  // by month from last year on the Year tab. With every device under it and their prices, read as the card reads them:
+  // a device counts those under it at their own price (#10), the rest of an upstream device is the upstream device
+  // minus all of them, whatever the ranking shows of them now.
   async _fetchPop(token) {
     const h = this._hass;
     const t = this._popTarget(this._items);
-    if (!h?.callWS || !t) return;
-    const plus = [t.parent && t.kids ? t.parent.id : t.item.id];
-    const minus = t.kids || [];
-    const ids = [...new Set([...plus, ...minus, t.item.tariff?.entity].filter(Boolean))];
+    const ctx = this._ctx;
+    if (!h?.callWS || !t || !ctx) return;
+    const root = t.rest ? t.parent.id : t.item.id;
+    const tree = [root, ...erDescendants(root, ctx.kidsOf)];
+    const prices = [...new Set((t.rest ? [root] : tree).map((id) => ctx.tariffOf(id)?.entity).filter(Boolean))];
+    const ids = [...new Set([...tree, ...prices])];
     const now = Date.now();
-    const periods = ["day", "week", "month", ...(this._period() === "year" ? ["year"] : [])];
-    const ranges = periods.map((p) => erRange(p, now, erFirstDay(h), erTz(h)));
-    const answers = await Promise.all(periods.map((p, i) => this._ask(ids, ranges[i].prev, now, p === "year" ? "month" : "hour")));
+    const at = (p) => erRange(p, now, erFirstDay(h), erTz(h));
+    const ranges = { day: at("day"), week: at("week"), month: at("month") };
+    if (this._period() === "year") ranges.year = at("year");
+    const from = Math.min(ranges.day.prev, ranges.week.prev, ranges.month.prev);
+    const asks = [this._ask(ids, from, now, "hour"), ranges.year ? this._ask(ids, ranges.year.prev, now, "month") : {}];
+    const [hourly, monthly] = (await Promise.all(asks)).map(erNorm);
     if (token !== this._popToken) return;
-    const data = {};
-    for (const [i, p] of periods.entries()) {
-      const stats = erNorm(answers[i]);
-      data[p] = { range: ranges[i], rows: erBalance(stats, plus, minus), stats };
-    }
-    this._popData = data;
+    this._popN = (this._popN || 0) + 1;
+    this._popData = { n: this._popN, root, rest: t.rest, prices, ranges, hourly, monthly };
     this._drawPop(this._items);
   }
 
+  // The popup's device over period `p` of _popData: its rows, its kWh and (`withCost`) its cost — a device with those
+  // under it at their own prices, the rest of an upstream device at the upstream device's price.
+  _popPeriod(p, withCost) {
+    const d = this._popData;
+    const ctx = this._ctx;
+    const range = d?.ranges[p];
+    if (!range || !ctx) return null;
+    const stats = p === "year" ? d.monthly : d.hourly;
+    const rows = d.rest ? erRestRows(stats, d.root, ctx.kidsOf) : stats[d.root] || [];
+    let cost = null;
+    if (withCost && this._config.show_cost !== false) {
+      const pricingFor = (id) => this._pricing(ctx.tariffOf(id), stats);
+      cost = d.rest ? erCost(rows, range.start, range.end, pricingFor(d.root)) : erSettled(d.root, stats, range.start, range.end, ctx.kidsOf, pricingFor);
+    }
+    return { range, rows, kwh: erSum(rows, range.start, range.end), cost };
+  }
+
   // The card of `popup_card`, made by Home Assistant's card helpers (its error card when the type is not installed),
-  // made again when Home Assistant asks (a custom card defined later).
+  // made again when Home Assistant asks (a custom card defined later). Outside Home Assistant (no card helpers), the
+  // built-in detail instead.
   async _makeEmbed(conf, token) {
     let el = null;
     try {
@@ -690,7 +727,13 @@ class EnergyRankingCard extends RcCard {
     } catch (_e) {
       el = null;
     }
-    if (token !== this._popToken || !el) return;
+    if (token !== this._popToken) return;
+    if (!el) {
+      this._embedMode = false;
+      this._fetchPop(token);
+      this._drawPop(this._items);
+      return;
+    }
     el.addEventListener?.("ll-rebuild", (ev) => {
       ev.stopPropagation();
       if (token !== this._popToken) return;
@@ -700,11 +743,39 @@ class EnergyRankingCard extends RcCard {
     });
     el.hass = this._hass;
     this._embed = el;
-    this._popSig = null;
     this._drawPop(this._items);
   }
 
-  // The popup put (back) on the card, its content rewritten only when it changed.
+  // The popup's layer: the veil, then the dialog — its header, its body (the built-in detail or the card of
+  // popup_card) and its buttons, between two focus guards that keep Tab inside it.
+  _makeLayer() {
+    const div = (cls, attrs = {}) => {
+      const e = document.createElement("div");
+      e.className = cls;
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      return e;
+    };
+    const els = { pop: div("pop", { role: "dialog", "aria-modal": "true" }), head: div("pop-h"), body: div("pop-b"), acts: div("acts") };
+    const first = div("guard", { tabindex: "0" });
+    const last = div("guard", { tabindex: "0" });
+    first.addEventListener("focus", () => [...els.acts.querySelectorAll("button")].at(-1)?.focus());
+    last.addEventListener("focus", () => els.head.querySelector(".x")?.focus());
+    for (const e of [first, els.head, els.body, els.acts, last]) els.pop.appendChild(e);
+    const layer = div("layer");
+    layer.appendChild(div("scrim", { "data-close": "" }));
+    layer.appendChild(els.pop);
+    layer.addEventListener("click", (ev) => this._popClick(ev));
+    // Escape inside the popup closes it, and only it (not a dialog the card sits in, such as the card editor's).
+    layer.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      ev.stopPropagation();
+      this._closePop(true);
+    });
+    this._popEl = layer;
+    this._popEls = els;
+  }
+
+  // The popup put (back) beside the card, each part rewritten only when it changed.
   _drawPop(m) {
     if (!this._pop) return;
     const t = this._popTarget(m);
@@ -712,20 +783,28 @@ class EnergyRankingCard extends RcCard {
       this._closePop();
       return;
     }
-    const card = this.shadowRoot?.querySelector?.("ha-card");
-    if (!this._popEl) {
-      this._popEl = document.createElement("div");
-      this._popEl.className = "layer";
-      this._popEl.addEventListener("click", (ev) => this._popClick(ev));
-    }
-    const html = this._popHtml(m, t);
-    if (html !== this._popSig) {
-      this._popSig = html;
-      this._popEl.innerHTML = html;
-      if (this._embed) this._popEl.querySelector?.(".embed")?.appendChild(this._embed);
-    }
-    card?.classList?.add("popped");
-    if (card && this._popEl.parentNode !== card) card.appendChild(this._popEl);
+    if (!this._popEl) this._makeLayer();
+    const els = this._popEls;
+    this._popEl.className = `layer${this._dark() ? " dk" : ""}`;
+    const parts = this._popParts(m, t);
+    els.pop.setAttribute("aria-label", parts.label);
+    this._popPart(els.head, parts.head);
+    this._popPart(els.body, parts.body);
+    this._popPart(els.acts, parts.acts);
+    const slot = this._embed && els.body.querySelector(".embed");
+    if (slot && this._embed.parentNode !== slot) slot.appendChild(this._embed);
+    this.toggleAttribute?.("popped", true);
+    if (this._popEl.parentNode !== this.shadowRoot) this.shadowRoot.appendChild(this._popEl);
+  }
+
+  // A part of the popup rewritten when its markup changed, the focus kept on its button (✕, History, More info).
+  _popPart(el, html) {
+    if (el.erHtml === html) return;
+    const active = this.shadowRoot.activeElement;
+    const key = active && el.contains?.(active) ? (active.dataset?.act ?? (active.hasAttribute?.("data-close") ? "" : null)) : null;
+    el.erHtml = html;
+    el.innerHTML = html;
+    if (key != null) el.querySelector(key ? `[data-act="${key}"]` : "[data-close]")?.focus({ preventScroll: true });
   }
 
   _popClick(ev) {
@@ -734,36 +813,57 @@ class EnergyRankingCard extends RcCard {
     ev.stopPropagation();
     const act = el.dataset.act;
     const t = this._popTarget(this._items);
-    this._closePop();
+    this._closePop(!act);
     if (!t || !act) return;
     if (act === "more") rcMoreInfo(this, t.item.id);
     if (act === "history") {
-      const ids = t.kids ? [t.parent.id, ...t.kids] : [t.item.id];
+      const ids = t.rest ? [t.parent.id, ...(this._ctx?.kidsOf.get(t.parent.id) || [])] : [t.item.id];
       rcNavigate(`/history?entity_id=${encodeURIComponent(ids.join(","))}&start_date=${encodeURIComponent(new Date(this._data?.range?.start ?? Date.now()).toISOString())}`);
     }
   }
 
-  // The popup: its header, then the card of `popup_card` or the built-in detail, then History and More info.
-  _popHtml(m, t) {
+  // The popup's parts: its header, the card of `popup_card` or the built-in detail, then History and More info.
+  _popParts(m, t) {
     const { item, rank } = t;
-    const period = m.period;
     const share = m.total?.kwh > 0 ? item.kwh / m.total.kwh : 0;
-    const sub = [rank ? `#${rank}` : "", this._t("share_of", { p: this._pct(share, false) }), this._t(`sub_${period}`)].filter(Boolean).join(" · ");
+    const sub = [rank ? `#${rank}` : "", this._t("share_of", { p: this._pct(share, false) }), this._t(`sub_${m.period}`)].filter(Boolean).join(" · ");
     const icon = (name) => `<ha-icon icon="${name}"></ha-icon>`;
-    const head = `<div class="pop-h" style="--t:${item.color}"><span class="ri">${icon(rcEsc(item.icon))}</span>
+    const head = `<span class="ri" style="--t:${item.color}">${icon(rcEsc(item.icon))}</span>
       <div class="tt"><div class="title">${rcEsc(item.name)}</div><div class="subt">${rcEsc(sub)}</div></div>
-      <button class="x" data-close title="${rcEsc(this._t("close"))}" aria-label="${rcEsc(this._t("close"))}">${icon("mdi:close")}</button></div>`;
-    const acts = `<div class="acts"><button class="act" data-act="history">${icon("mdi:history")}${rcEsc(this._t("history"))}</button>${
-      t.kids ? "" : `<button class="act" data-act="more">${icon("mdi:information-outline")}${rcEsc(this._t("more_info"))}</button>`
-    }</div>`;
-    const body = this._embed || (item.id && !t.kids && erPopupCard(this._config, item.id)) ? '<div class="embed"></div>' : this._popDetail(m, t, share);
-    return `<div class="scrim" data-close></div><div class="pop" role="dialog" aria-modal="true" aria-label="${rcEsc(item.name)}">${head}${body}${acts}</div>`;
+      <button class="x" data-close title="${rcEsc(this._t("close"))}" aria-label="${rcEsc(this._t("close"))}">${icon("mdi:close")}</button>`;
+    const acts = `<button class="act" data-act="history">${icon("mdi:history")}${rcEsc(this._t("history"))}</button>${
+      t.rest ? "" : `<button class="act" data-act="more">${icon("mdi:information-outline")}${rcEsc(this._t("more_info"))}</button>`
+    }`;
+    const body = this._embedMode && !t.rest ? '<div class="embed"></div>' : this._popDetail(m, t, share);
+    return { label: item.name, head, body, acts };
   }
 
-  // The built-in detail: chips (trend, rank before, upstream device), the three tiles, the chart, the share bar.
+  // The built-in detail: chips (trend, rank before, upstream device), the three tiles, the chart, the share bar. Built
+  // again only when what it shows changed, not on each update of Home Assistant.
   _popDetail(m, t, share) {
     const { item, rank, parent } = t;
     const period = m.period;
+    const c = this._config;
+    const h = this._hass;
+    const d = this._popData;
+    const key = JSON.stringify([
+      d?.n,
+      d?.prices.map((id) => h.states?.[id]?.state),
+      item.kwh,
+      item.cost,
+      item.trend,
+      item.prevRank,
+      rank,
+      parent?.name,
+      t.rest,
+      period,
+      m.total?.kwh,
+      this._lang(),
+      c.show_cost,
+      c.currency,
+      h.config?.currency,
+    ]);
+    if (this._detail?.key === key) return this._detail.html;
     const chip = (color, ic, text) => `<span class="chip" style="--k:${color}"><ha-icon icon="${ic}"></ha-icon>${rcEsc(text)}</span>`;
     const dir = item.trend?.dir;
     const chips = [
@@ -773,32 +873,24 @@ class EnergyRankingCard extends RcCard {
           ? chip(ER_COLORS.flat, "mdi:new-box", this._t("st_new"))
           : "",
       rank && item.prevRank ? chip(ER_COLORS.flat, "mdi:podium", this._t(`was_${period}`, { n: item.prevRank })) : "",
-      parent && !t.kids ? chip(ER_COLORS.none, "mdi:file-tree", this._t("inside", { name: parent.name })) : "",
+      parent && !t.rest ? chip(ER_COLORS.none, "mdi:file-tree", this._t("inside", { name: parent.name })) : "",
     ].join("");
-    const data = this._popData;
-    const show = this._config.show_cost !== false;
     const tiles = ["day", "week", "month"]
       .map((p) => {
-        let kwh = null;
-        let cost = null;
-        if (p === period) ({ kwh, cost } = item);
-        else if (data?.[p]) {
-          const { range, rows, stats } = data[p];
-          kwh = erSum(rows, range.start, range.end);
-          cost = show ? erCost(rows, range.start, range.end, this._pricing(item.tariff, stats)) : null;
-        }
-        const s = cost != null ? `<div class="s">${rcEsc(this._money(cost))}</div>` : "";
-        return `<div class="ptile${p === period ? " on" : ""}"><div class="k">${rcEsc(this._t(`sub_${p}`))}</div><div class="v">${kwh == null ? "…" : rcEsc(this._kwh(kwh))}</div>${s}</div>`;
+        const v = p === period ? item : this._popPeriod(p, true);
+        const s = v?.cost != null ? `<div class="s">${rcEsc(this._money(v.cost))}</div>` : "";
+        return `<div class="ptile${p === period ? " on" : ""}"><div class="k">${rcEsc(this._t(`sub_${p}`))}</div><div class="v">${v ? rcEsc(this._kwh(v.kwh)) : "…"}</div>${s}</div>`;
       })
       .join("");
-    const series = data?.[period] && erSeries(period, data[period].rows, data[period].range, erTz(this._hass));
-    const chart = series
-      ? `${erChart(series)}<div class="ax">${this._axis(period, series.edges)}</div>`
-      : `<div class="cl">${rcEsc(this._t("loading"))}</div>`;
+    const cur = this._popPeriod(period, false);
+    const series = cur && erSeries(period, cur.rows, cur.range, erTz(h));
+    const chart = series ? `${erChart(series)}<div class="ax">${this._axis(period, series.edges)}</div>` : `<div class="cl">${rcEsc(this._t("loading"))}</div>`;
     const total = m.total?.kwh || 0;
-    return `${chips ? `<div class="chips">${chips}</div>` : ""}<div class="ptiles">${tiles}</div>
+    const html = `${chips ? `<div class="chips">${chips}</div>` : ""}<div class="ptiles">${tiles}</div>
       <div class="chart"><div class="ch"><span>${rcEsc(this._t(`chart_${period}`))}</span><span class="pv">${rcEsc(this._t(`prev_${period}`))}</span></div>${chart}</div>
       <div class="share"><div class="sl"><span>${rcEsc(this._t("share_home"))}</span><span>${rcEsc(`${this._pct(share, false)} · ${this._kwh(total)}`)}</span></div><div class="sb"><span style="width:${Math.min(100, Math.max(0, Math.round(share * 100)))}%"></span></div></div>`;
+    this._detail = { key, html };
+    return html;
   }
 
   // The chart's labels, under the bars: every 6 hours, every day of a week, every 7th day of a month, every month.
@@ -884,15 +976,19 @@ class EnergyRankingCard extends RcCard {
     ha-card.notap .row[data-id]:hover { background: var(--secondary-background-color, rgba(127,127,127,.08)); }
     ha-card.notap .kid[data-id]:hover { background: none; }
     /* Detail popup (#12): at the top of the card (never centred), over a veil on the card; as tall as the card at
-       most, scrolling inside, the card a little taller while it is open when it is short. */
-    ha-card { position: relative; }
-    ha-card.popped { min-height: 420px; }
-    .scrim { position: absolute; inset: 0; z-index: 5; border-radius: inherit; background: color-mix(in srgb, #000 28%, transparent);
+       most, scrolling inside, the card a little taller while it is open when it is short. Its layer sits beside ha-card
+       (out of what a redraw rewrites), over the host. */
+    :host { position: relative; }
+    .paint { display: contents; }
+    :host([popped]) ha-card { min-height: 420px; }
+    .layer { position: absolute; inset: 0; z-index: 5; overflow: hidden; border-radius: var(--ha-card-border-radius, 12px); container-type: inline-size; }
+    .scrim { position: absolute; inset: 0; background: color-mix(in srgb, #000 28%, transparent);
              -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px); }
-    ha-card.dk .scrim { background: color-mix(in srgb, #000 50%, transparent); }
-    .pop { position: absolute; z-index: 6; top: 8px; left: 8px; right: 8px; max-height: calc(100% - 16px); overflow: auto; box-sizing: border-box;
+    .layer.dk .scrim { background: color-mix(in srgb, #000 50%, transparent); }
+    .pop { position: absolute; z-index: 1; top: 8px; left: 8px; right: 8px; max-height: calc(100% - 16px); overflow: auto; box-sizing: border-box;
            padding: 12px; border-radius: 14px; background: var(--card-background-color, #fff); color: var(--primary-text-color);
            box-shadow: 0 10px 30px rgba(0,0,0,.22), 0 0 0 1px var(--divider-color, rgba(127,127,127,.25)); animation: er-pop .18s ease-out; }
+    .guard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     @keyframes er-pop { from { transform: translateY(-8px); opacity: 0; } }
     @media (prefers-reduced-motion: reduce) { .pop { animation: none; } }
     .pop-h { display: flex; align-items: center; gap: 10px; }
@@ -1067,6 +1163,7 @@ class EnergyRankingMiniCard extends rcMini(EnergyRankingCard, "energy-ranking-mi
     const c = this._config;
     this.shadowRoot.innerHTML = `<style>${RC_BASE_STYLES}${this.constructor.styles}</style>
       <ha-card class="lvl-${this._level(m)} bn${dark ? " dk" : ""}">${this._banner(m, line, this._status(m), true)}</ha-card>`;
+    this._box = null; // the full card's box went with it (_paintTarget)
     const root = this.shadowRoot;
     if (c.navigation_path) rcBindNav(root.querySelector(".head"), c.navigation_path);
     if (this._tap() !== "none") for (const el of root.querySelectorAll(".evt[data-id]")) el.addEventListener("click", () => rcMoreInfo(this, el.dataset.id));

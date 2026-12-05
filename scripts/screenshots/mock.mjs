@@ -114,6 +114,26 @@ export const pageScript = () => `(() => {
     const sum = hours.filter((t) => t < upTo).reduce((s, t) => s + weight(t), 0) || 1;
     return hours.map((t) => ({ start: t, end: t + H, change: (total * weight(t)) / sum }));
   };
+  // A device with one pair per period, asked for from last month's start (the detail popup's single request): the
+  // stretches laid end to end — last month, this month to last week, last week, this week to yesterday, yesterday,
+  // today — so that today, this week and this month each sum to their own figure, and yesterday goes on to its end.
+  const nested = (v, from, to) => {
+    const d = new R(to);
+    const back = (d.getDay() + 6) % 7;
+    const day = new R(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const yday = new R(d.getFullYear(), d.getMonth(), d.getDate() - 1).getTime();
+    const week = new R(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime();
+    const pweek = new R(d.getFullYear(), d.getMonth(), d.getDate() - back - 7).getTime();
+    const month = new R(d.getFullYear(), d.getMonth(), 1).getTime();
+    const sum = (rows) => rows.reduce((s, r) => s + r.change, 0);
+    const lastMonth = spread(from, month, v.month[1], Math.min(month, from + (to - month)));
+    const lastWeek = spread(pweek, week, v.week[1], pweek + (to - week));
+    const yesterday = spread(yday, day, v.day[1], yday + (to - day));
+    const today = spread(day, to, v.day[0]);
+    const thisWeek = spread(week, yday, v.week[0] - v.day[0] - sum(yesterday));
+    const thisMonth = spread(month, pweek, v.month[0] - v.week[0] - sum(lastWeek));
+    return [...lastMonth, ...thisMonth, ...lastWeek, ...thisWeek, ...yesterday, ...today];
+  };
   window.__ws = async function (msg) {
     if (msg.type === "energy/get_prefs") return this.__prefs;
     const from = R.parse(msg.start_time);
@@ -123,6 +143,10 @@ export const pageScript = () => `(() => {
     const out = {};
     for (const id of msg.statistic_ids) {
       const v = this.__specs[id];
+      if (v && !Array.isArray(v) && kindOf(from, to) === "month") {
+        out[id] = nested(v, from, to);
+        continue;
+      }
       const s = Array.isArray(v) ? v : v?.[kindOf(from, to)];
       if (s) out[id] = [...spread(from, start, s[1], prevEnd), ...spread(start, to, s[0])];
     }
