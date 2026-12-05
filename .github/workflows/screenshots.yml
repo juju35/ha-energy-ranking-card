@@ -77,32 +77,15 @@ jobs:
           [ -n "$ok" ] || { echo "::error::apt failed 3 times"; exit 1; }
           ffmpeg -version > /dev/null
       # npm run screenshots builds the bundle first, then renders the stills and the animation GIFs.
-      - name: Render screenshots
+      - name: Render screenshots (verify fix)
         run: |
-          set -o pipefail
-          npm run screenshots 2>&1 | tee /tmp/screenshots.log || {
-            echo "::error::screenshots failed: $(tail -c 1200 /tmp/screenshots.log | tr -d '\r' | tr '\n' ' ')"
-            exit 1
-          }
-      - name: Commit refreshed screenshots
-        if: steps.app-token.outputs.token != ''
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-        run: |
-          if [ -z "$(git status --porcelain screenshots)" ]; then
-            echo "No screenshot changes."
-            exit 0
-          fi
-          BOT_ID="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/users/${APP_SLUG}%5Bbot%5D" | grep -m1 -o '"id": *[0-9]*' | grep -o '[0-9]*$')"
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
-          git add screenshots
-          git commit -m "chore: refresh screenshots"
-          git push
-      - name: Upload screenshots (manual run)
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          npm run build
+          for n in 1 2 3 4 5 6; do mkdir -p /tmp/dbg/run$n; OUT=/tmp/dbg/run$n node scripts/screenshots/_dbg.mjs > /dev/null; done
+          cd /tmp/dbg; md5sum run*/*.gif | sort; md5sum run*/*.gif | cut -d' ' -f1 | sort -u | wc -l
+          cd "$GITHUB_WORKSPACE"
+          for n in 1 2 3; do echo "== npm run screenshots #$n"; npm run screenshots 2>&1 | grep 'screenshots/'; git status --porcelain screenshots; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
-          name: screenshots
-          path: screenshots/
+          name: dbg
+          path: /tmp/dbg/
