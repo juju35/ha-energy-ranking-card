@@ -909,7 +909,8 @@ class EnergyRankingCard extends RcCard {
     ].join("");
     const tiles = ["day", "week", "month"]
       .map((p) => {
-        const v = p === period ? item : this._popPeriod(p, true);
+        // The current period of a rest from its hour-by-hour statistics once loaded, as its chart and other tiles are.
+        const v = p === period && !(t.rest && d) ? item : this._popPeriod(p, true);
         const s = v?.cost != null ? `<div class="s">${rcEsc(this._money(v.cost))}</div>` : "";
         return `<div class="ptile${p === period ? " on" : ""}"><div class="k">${rcEsc(this._t(`sub_${p}`))}</div><div class="v">${v ? rcEsc(this._kwh(v.kwh)) : "…"}</div>${s}</div>`;
       })

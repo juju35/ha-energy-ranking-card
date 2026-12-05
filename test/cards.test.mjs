@@ -1128,3 +1128,26 @@ test("the open detail follows the card's refreshes, its data kept until the new 
   await settled();
   assert.equal(hass.ws.filter((m) => m.type === "recorder/statistics_during_period").length, hass.ws.slice(0, asked).filter((m) => m.type === "recorder/statistics_during_period").length + 1, "the card's own request only");
 });
+
+test("a Rest of… popup's current tile comes from the same hour-by-hour data as its chart; the ranking unchanged", async () => {
+  // A plug powering a UPS powering a server; the UPS reads nothing this morning, then more than the server.
+  const prefs = {
+    energy_sources: [],
+    device_consumption: [
+      { stat_consumption: "sensor.plug", name: "Plug" },
+      { stat_consumption: "sensor.ups", name: "UPS", included_in_stat: "sensor.plug" },
+      { stat_consumption: "sensor.server", name: "Server", included_in_stat: "sensor.ups" },
+    ],
+  };
+  const kwh = (id, t) => ({ "sensor.plug": 1, "sensor.ups": t >= at(11, 27) && t < at(11, 27, 7) ? 0 : 0.6, "sensor.server": 0.3 })[id];
+  const card = await make("energy-ranking-card", {}, rowsHass(prefs, kwh));
+  const rest = card._items.items[0].children.find((k) => k.rest);
+  const ranked = rest.kwh;
+  open(card, { rest: "sensor.plug" });
+  assert.deepEqual(tile(card, "Today"), [card._kwh(ranked), undefined], "the card's value until the statistics come");
+  await settled();
+  // 14 kWh through the plug, minus 7 × 0.3 (the server, the UPS silent) and 7 × 0.6 (the UPS).
+  assert.deepEqual(tile(card, "Today"), ["7.7 kWh", undefined]);
+  assert.equal(card._popPeriod("day").kwh.toFixed(1), "7.7");
+  assert.equal(card._items.items[0].children.find((k) => k.rest).kwh, ranked, "the ranking keeps its own numbers");
+});
