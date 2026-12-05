@@ -39,13 +39,15 @@ const encode = (dir, out) => {
 
 // Steps every CSS animation of the page to `frac` of its own cycle, and every SVG clock (the bubbles in the
 // tank, SVG animations) to `frac` of `seconds`: a GIF of one cycle loops seamlessly.
-// document.getAnimations() does not reach into shadow roots here, so the cards' trees are walked by hand.
+// document.getAnimations() does not reach into shadow roots, so the cards' trees are walked by hand, each root giving
+// its own: a root's getAnimations() includes the animations of ::before / ::after, which Element.getAnimations()
+// leaves out (they then kept running and were caught at any phase).
 const step = (page, frac, seconds) =>
   page.evaluate(([f, secs]) => {
-    const anims = [];
+    const anims = new Set();
     const walk = (root) => {
+      for (const a of root.getAnimations()) anims.add(a);
       for (const el of root.querySelectorAll("*")) {
-        anims.push(...el.getAnimations());
         if (el.localName === "svg" && el.setCurrentTime) {
           el.pauseAnimations();
           el.setCurrentTime((3 + f) * secs);
