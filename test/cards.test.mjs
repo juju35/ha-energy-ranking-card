@@ -251,8 +251,8 @@ test("mini card: the trend, the device in the lead and the total cost on two lin
   assert.match(card.shadowRoot.innerHTML, /class="list"/);
 });
 
-test("the rows open their entity's details", async () => {
-  const card = await make("energy-ranking-card");
+test("tap_action: more-info opens the row's entity, none does nothing (#12)", async () => {
+  const card = await make("energy-ranking-card", { tap_action: "more-info" });
   const events = [];
   card.dispatchEvent = (e) => events.push(e.detail?.entityId);
   const rows = [{ dataset: { id: "sensor.oven_energy" }, addEventListener(_type, fn) { this.fn = fn; } }];
@@ -260,6 +260,13 @@ test("the rows open their entity's details", async () => {
   card._bindAfter(card.shadowRoot);
   rows[0].fn();
   assert.deepEqual(events, ["sensor.oven_energy"]);
+  assert.equal(card._pop ?? null, null, "no popup");
+  const none = await make("energy-ranking-card", { tap_action: "none" });
+  const quiet = [{ dataset: { id: "sensor.oven_energy" }, addEventListener(_type, fn) { this.fn = fn; } }];
+  none.shadowRoot.querySelectorAll = (s) => (s.includes(".row[data-id]") ? quiet : []);
+  none._bindAfter(none.shadowRoot);
+  assert.equal(quiet[0].fn, undefined, "no listener");
+  assert.match(none.shadowRoot.innerHTML, /<ha-card class="lvl-up notap">/);
 });
 
 test("translations: every language has every English key", () => {
@@ -504,4 +511,202 @@ test("the year tab adds solar production to the grid import, day by day and hour
   assert.equal(m.total.kwh.toFixed(1), "662.8");
   assert.equal(m.total.prev.toFixed(1), "662.8");
   assert.equal(m.other.kwh.toFixed(1), "331.4");
+});
+
+// ── Device detail popup (#12) ────────────────────────────────────────────────
+// A clickable stand-in: its click listener kept, its dataset given.
+const btn = (dataset) => ({ dataset, addEventListener(_t, fn) { this.fn = fn; } });
+const bindRows = (card, rows) => {
+  card.shadowRoot.querySelectorAll = (s) => rows.filter((r) => s.split(", ").some((x) => (x.includes("data-rest") ? r.dataset.rest : x.includes("data-id") ? r.dataset.id : false)));
+  card._bindAfter(card.shadowRoot);
+};
+
+test("tap_action: details by default, other values read, Home Assistant's object form too", () => {
+  assert.equal(er.erTapAction(undefined), "details");
+  assert.equal(er.erTapAction("more-info"), "more-info");
+  assert.equal(er.erTapAction("none"), "none");
+  assert.equal(er.erTapAction({ action: "more-info" }), "more-info");
+  assert.equal(er.erTapAction("toggle"), "details");
+});
+
+test("popup_card: $entity and $name put in every string, however deep; the device's own card wins", () => {
+  const conf = { type: "custom:utility-meter-card", entity: "$entity", name: "$name meter", n: 3, on: true, none: null, entities: ["$entity", { entity: "$entity", label: "$entity_id stays" }], nested: { a: { b: "x $name y" } } };
+  assert.deepEqual(json(er.erSubst(conf, { entity: "sensor.oven_energy", name: "Oven" })), {
+    type: "custom:utility-meter-card",
+    entity: "sensor.oven_energy",
+    name: "Oven meter",
+    n: 3,
+    on: true,
+    none: null,
+    entities: ["sensor.oven_energy", { entity: "sensor.oven_energy", label: "$entity_id stays" }],
+    nested: { a: { b: "x Oven y" } },
+  });
+  const config = { popup_card: { type: "a" }, entities: ["sensor.x", { entity: "sensor.y", popup_card: { type: "b" } }, { entity: "sensor.z" }] };
+  assert.equal(er.erPopupCard(config, "sensor.y").type, "b");
+  assert.equal(er.erPopupCard(config, "sensor.z").type, "a");
+  assert.equal(er.erPopupCard(config, "sensor.x").type, "a");
+  assert.equal(er.erPopupCard({}, "sensor.x"), null);
+  assert.equal(er.erPopupCard({ popup_card: "nope" }, "sensor.x"), null);
+});
+
+test("chart periods: the hours of a day, the days of a week and of a month, the months of a year", () => {
+  const r = (p) => er.erRange(p, NOW);
+  assert.equal(er.erEdges("day", r("day").start).length, 25);
+  assert.equal(er.erEdges("week", r("week").start).length, 8);
+  assert.equal(er.erEdges("week", r("week").start)[7], at(11, 30));
+  assert.equal(er.erEdges("month", r("month").start).length, 31, "30 days in November");
+  assert.equal(er.erEdges("month", r("month").prev).length, 32, "31 days in October");
+  const year = er.erEdges("year", r("year").start);
+  assert.deepEqual([year.length, year[1], year[12]], [13, at(2, 1), at(1, 1, 0, 2027)]);
+  // 0.5 kWh an hour since yesterday midnight: 12 kWh a day, nothing yet from 14:00, yesterday whole.
+  const rows = Array.from({ length: 38 }, (_, i) => ({ start: at(11, 26) + i * H, change: 0.5 }));
+  const day = er.erSeries("day", rows, r("day"));
+  assert.deepEqual([day.cur.length, day.cur[0], day.cur[13], day.cur[14], day.now], [24, 0.5, 0.5, null, 13]);
+  assert.equal(day.prev.reduce((s, v) => s + v, 0), 12);
+  const week = er.erSeries("week", rows, r("week"));
+  assert.deepEqual(json(week.cur), [0, 0, 0, 12, 7, null, null]);
+  assert.equal(week.now, 4);
+  assert.deepEqual(json(er.erBuckets(rows, [at(11, 26), at(11, 27), at(11, 28)], at(11, 27))), [12, null]);
+});
+
+test("a tap opens the device's detail at the top of the card: rank, share, trend, tiles, chart, share bar", async () => {
+  const hass = makeHass();
+  const card = await make("energy-ranking-card", {}, hass);
+  const before = hass.ws.length;
+  const rows = [btn({ id: "sensor.water_heater_energy" })];
+  bindRows(card, rows);
+  rows[0].fn();
+  assert.equal(card._pop.id, "sensor.water_heater_energy");
+  for (let i = 0; i < 4; i++) await settle();
+  // Today, this week and this month hour by hour (each with the stretch before), for the device alone.
+  const asked = hass.ws.slice(before);
+  assert.deepEqual(json(asked.map((m) => [m.period, Date.parse(m.start_time), m.statistic_ids])), [
+    ["hour", at(11, 26), ["sensor.water_heater_energy"]],
+    ["hour", at(11, 16), ["sensor.water_heater_energy"]],
+    ["hour", at(10, 1), ["sensor.water_heater_energy"]],
+  ]);
+  const html = card._popEl.innerHTML;
+  assert.match(html, /<div class="scrim" data-close><\/div><div class="pop" role="dialog" aria-modal="true" aria-label="Water heater">/);
+  assert.match(html, /<div class="subt">#1 · 27% of total · Today<\/div>/);
+  assert.match(html, /\+12% vs yesterday/);
+  assert.match(html, /<div class="ptile on"><div class="k">Today<\/div><div class="v">3\.8 kWh<\/div><div class="s">€0\.74<\/div>/);
+  assert.match(html, /<div class="k">This week<\/div><div class="v">3\.8 kWh<\/div>/);
+  assert.match(html, /By hour · today/);
+  assert.equal((html.match(/<rect/g) || []).length, 14, "a bar for each hour so far");
+  assert.match(html, /<rect class="now"/);
+  assert.match(html, /<polyline/);
+  assert.match(html, /Share of the home&#39;s consumption/);
+  assert.match(html, /data-act="history"/);
+  assert.match(html, /data-act="more"/);
+  // The rank before: the oven was third yesterday too (behind the washing machine's 2.1 kWh).
+  const oven = [btn({ id: "sensor.oven_energy" })];
+  bindRows(card, oven);
+  oven[0].fn();
+  assert.match(card._popEl.innerHTML, /was #3 yesterday/);
+  assert.match(card._popEl.innerHTML, /-20% vs yesterday/);
+});
+
+test("the popup closes on ✕, Escape, a tab, a new config and when the card goes; More info and History act", async () => {
+  const hass = makeHass();
+  const card = await make("energy-ranking-card", {}, hass);
+  const events = [];
+  card.dispatchEvent = (e) => events.push(e.detail?.entityId);
+  const open = () => {
+    const rows = [btn({ id: "sensor.oven_energy" })];
+    bindRows(card, rows);
+    rows[0].fn();
+    assert.ok(card._pop);
+  };
+  const click = (dataset) => card._popEl.listeners.click({ stopPropagation() {}, target: { closest: () => ({ dataset }) } });
+  open();
+  click({});
+  assert.equal(card._pop, null, "✕ or the veil");
+  open();
+  er.window.fire("keydown", { key: "Escape", stopPropagation() {} });
+  assert.equal(card._pop, null, "Escape");
+  open();
+  const tabs = [btn({ p: "week" })];
+  card.shadowRoot.querySelectorAll = (s) => (s.includes(".tab[data-p]") ? tabs : []);
+  card._bindAfter(card.shadowRoot);
+  tabs[0].fn({ stopPropagation() {} });
+  assert.equal(card._pop, null, "a tab");
+  for (let i = 0; i < 4; i++) await settle();
+  open();
+  card.setConfig({ type: "custom:energy-ranking-card" });
+  assert.equal(card._pop, null, "a new config");
+  open();
+  card.disconnectedCallback();
+  assert.equal(card._pop, null, "the card gone");
+  open();
+  click({ act: "more" });
+  assert.deepEqual(events, ["sensor.oven_energy"]);
+  assert.equal(card._pop, null);
+  let path;
+  er.window.history.pushState = (_s, _t, p) => (path = p);
+  er.window.dispatchEvent = () => {};
+  open();
+  click({ act: "history" });
+  assert.match(path, /^\/history\?entity_id=sensor\.oven_energy&start_date=/);
+  er.window.history.pushState = () => {};
+  delete er.window.dispatchEvent;
+});
+
+test("the rest of an upstream device opens its own detail: the upstream device minus what hangs under it", async () => {
+  const specs = { "sensor.ups": { cur: 10, prev: 10 }, "sensor.server": { cur: 6.5, prev: 6 } };
+  const prefs = { energy_sources: [], device_consumption: [{ stat_consumption: "sensor.ups", name: "UPS" }, { stat_consumption: "sensor.server", name: "Server", included_in_stat: "sensor.ups" }] };
+  const hass = makeHass({ prefs, specs });
+  const card = await make("energy-ranking-card", {}, hass);
+  assert.match(card.shadowRoot.innerHTML, /<button class="kid rest" data-rest="sensor.ups">/);
+  const rows = [btn({ rest: "sensor.ups" })];
+  bindRows(card, rows);
+  rows[0].fn();
+  for (let i = 0; i < 4; i++) await settle();
+  assert.deepEqual(json(hass.ws.at(-1).statistic_ids), ["sensor.ups", "sensor.server"]);
+  const html = card._popEl.innerHTML;
+  assert.match(html, /aria-label="Rest of UPS"/);
+  assert.match(html, /<div class="v">3\.5 kWh<\/div>/);
+  assert.doesNotMatch(html, /data-act="more"/, "no entity of its own");
+  // A downstream device: inside its upstream device, no rank.
+  const server = [btn({ id: "sensor.server" })];
+  bindRows(card, server);
+  server[0].fn();
+  assert.match(card._popEl.innerHTML, /Inside UPS/);
+  assert.match(card._popEl.innerHTML, /<div class="subt">65% of total · Today<\/div>/);
+  // Not with more-info: the rest stays a plain line.
+  const plain = await make("energy-ranking-card", { tap_action: "more-info" }, makeHass({ prefs, specs }));
+  assert.match(plain.shadowRoot.innerHTML, /<div class="kid rest">/);
+});
+
+test("popup_card: the card made by Home Assistant's helpers, the device put in, hass passed on, removed on close", async () => {
+  const made = [];
+  er.window.loadCardHelpers = async () => ({
+    createCardElement: (conf) => {
+      const el = { conf, removed: false, remove() { this.removed = true; }, addEventListener() {} };
+      made.push(el);
+      return el;
+    },
+  });
+  try {
+    const config = { popup_card: { type: "custom:utility-meter-card", entity: "$entity", name: "$name" }, entities: ["sensor.oven_energy", { entity: "sensor.fridge_energy", popup_card: { type: "statistics-graph", entities: ["$entity"] } }] };
+    const hass = makeHass();
+    const card = await make("energy-ranking-card", config, hass);
+    const before = hass.ws.length;
+    const rows = [btn({ id: "sensor.oven_energy" }), btn({ id: "sensor.fridge_energy" })];
+    bindRows(card, rows);
+    rows[0].fn();
+    for (let i = 0; i < 4; i++) await settle();
+    assert.deepEqual(json(made[0].conf), { type: "custom:utility-meter-card", entity: "sensor.oven_energy", name: "Oven" });
+    assert.equal(made[0].hass, hass);
+    assert.equal(hass.ws.length, before, "no statistics for the built-in detail");
+    assert.match(card._popEl.innerHTML, /<div class="embed"><\/div>/);
+    const next = { ...hass };
+    card.hass = next;
+    assert.equal(made[0].hass, next, "hass passed on");
+    rows[1].fn();
+    for (let i = 0; i < 4; i++) await settle();
+    assert.equal(made[0].removed, true, "the first card removed");
+    assert.deepEqual(json(made[1].conf), { type: "statistics-graph", entities: ["sensor.fridge_energy"] });
+  } finally {
+    delete er.window.loadCardHelpers;
+  }
 });

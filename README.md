@@ -46,7 +46,7 @@ A Lovelace card that **ranks the devices using the most energy** today, this wee
 - **No setup**: the devices, the grid import and the price come from the Energy dashboard; a list of sensors can replace them
 - **Illustrated header**: bars rising to the right, the tallest in the status colour (amber when up, green when down, blue when stable), and a lightning bolt that flickers; the dark theme dims the room
 - **Mini card**: the title and the trend, then the device in the lead with its share of the total and the cost; its zoom button opens the full card in place
-- **Tap a device** to open its details
+- **Tap a device** for its detail popup, at the top of the card: its rank and share, its trend and its rank before, Today / This week / This month with their cost, a chart of the period hour by hour (or day by day, month by month) against the period before, and buttons to its history and more-info — or any Lovelace card of yours in its place (`popup_card`)
 - **Loads only when seen**: the statistics are asked for once the card is on screen, then every 5 minutes
 - Visual editor for both cards, light and dark themes, 22 languages, no external dependency
 
@@ -119,6 +119,13 @@ device_prices:
   sensor.heat_pump_energy: 0.22
   sensor.wallbox_energy: sensor.ev_tariff_price
 
+# A tap opens a card of your own for the device tapped
+type: custom:energy-ranking-card
+popup_card:
+  type: custom:utility-meter-card
+  entity: $entity
+  name: $name
+
 # Two lines on a phone dashboard
 type: custom:energy-ranking-mini-card
 ```
@@ -130,9 +137,11 @@ type: custom:energy-ranking-mini-card
 | `show_subtitle` | boolean | `true` | Both: the period, the home's total consumption over it and its cost under the title |
 | `navigation_path` | string | | Both: a tap on the header opens this dashboard path |
 | `period` | string | `day` | Both: the period shown first — `day`, `week`, `month` or `year` |
-| `entities` | list | the Energy dashboard's devices | Both: energy sensors to rank; an item can be `{ entity, name, included_in }` (YAML only — `included_in`: the upstream sensor that already counts this one) |
+| `entities` | list | the Energy dashboard's devices | Both: energy sensors to rank; an item can be `{ entity, name, included_in, popup_card }` (YAML only — `included_in`: the upstream sensor that already counts this one; `popup_card`: this device's own card in its popup) |
 | `total_entity` | string | the Energy dashboard's home consumption | Both: the total consumption, whose part the devices do not measure is the *Other* line |
 | `max_items` | number | `5` | Both: the devices listed (1 to 20); the others count in *Other* |
+| `tap_action` | string | `details` | Both: a tap on a device — `details` (its [detail popup](#device-detail)), `more-info` (Home Assistant's dialog) or `none`; the mini card's compact line opens more-info with `details` |
+| `popup_card` | map | | Both (YAML only): a Lovelace card shown in the detail popup instead of the built-in detail, `$entity` and `$name` replaced by the device's — see [Device detail](#device-detail) |
 | `price` | number | the Energy dashboard's price | Both: a fixed price per kWh |
 | `price_entity` | string | | Both: a price entity (sensor, `input_number`, `number`); with its statistics, each hour at its own price |
 | `cost_basis` | string | `consumption` | Both: the total cost — `consumption`, the home's consumption at the grid price (the devices with their own price at theirs), or `grid`, what the grid import costs (the bill; no cost on the *Other* line then) |
@@ -155,6 +164,32 @@ The Energy dashboard lets a device sit inside another (*Upstream device*, `inclu
 | Light | Dark |
 |---|---|
 | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-upstream.png" alt="Upstream device and what it powers" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-upstream-dark.png" alt="Upstream device and what it powers, dark" width="400"> |
+
+### Device detail
+
+A tap on a device (a row, a device hanging under an upstream one, or its *Rest of…* line) opens its detail at the top of the card, over a veil: its rank and its share of the total, its trend and its rank in the period before, its kWh and cost today, this week and this month (the tab's tile outlined), a chart of the tab's period — by hour for a day, by day for a week or a month, by month for a year — with the whole period before dotted over it, its share of the home's consumption, and **History** and **More info** buttons. It closes on ✕, the veil, Escape, another tab, and as soon as the card leaves the screen. `tap_action: more-info` brings back Home Assistant's dialog, `tap_action: none` makes the rows still.
+
+`popup_card` (YAML only) puts any Lovelace card in the popup instead of the built-in detail, with `$entity` and `$name` replaced by the device's energy sensor and name in every text of its config, however deep. A device can have its own on its line of `entities`. [ha-utility-meter-card](https://github.com/juju35/ha-utility-meter-card) is a good fit, Home Assistant's `statistics-graph` too; a card type that is not installed shows Home Assistant's error card.
+
+```yaml
+type: custom:energy-ranking-card
+popup_card:
+  type: custom:utility-meter-card
+  entity: $entity
+  name: $name
+entities:
+  - sensor.washing_machine_energy
+  - entity: sensor.water_heater_energy
+    popup_card:
+      type: statistics-graph
+      entities: [$entity]
+      period: day
+      chart_type: bar
+```
+
+| Light | Dark |
+|---|---|
+| <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-detail.png" alt="Device detail popup" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-detail-dark.png" alt="Device detail popup, dark" width="400"> |
 
 ## Screenshots
 
@@ -197,6 +232,7 @@ The Energy dashboard lets a device sit inside another (*Upstream device*, `inclu
 - **Total and subtitle**: the period, the home's consumption and its cost. The consumption is counted as on the Energy dashboard — grid import, plus solar production and battery discharge, minus grid export and battery charge, hour by hour — or read from `total_entity`; never less than the devices that no other listed device counts (the total when there is no grid meter)
 - **Other and unmeasured**: the total minus the devices listed; never below zero
 - **Header icon**: in the status colour — amber when the total is up, green when it is down, blue when stable, grey with no data
+- **Device detail**: the device's statistics hour by hour from the start of the previous day, week and month (month by month from the start of last year on the Year tab), asked for when its popup opens; the rest of an upstream device is the upstream device minus the devices under it, hour by hour. Its other periods are priced at its own price (`device_prices`) or the main one
 - **Read only**: the card calls no action
 
 ## Development

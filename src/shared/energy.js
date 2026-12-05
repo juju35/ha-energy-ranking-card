@@ -250,3 +250,53 @@ export const erName = (hass, stat, given) => {
   const dev = reg?.device_id ? hass?.devices?.[reg.device_id] : null;
   return dev?.name_by_user || dev?.name || hass?.states?.[stat]?.attributes?.friendly_name || stat;
 };
+
+// ── Device detail (#12) ──────────────────────────────────────────────────────
+// What a tap on a device does (`tap_action`): its detail popup (the default), Home Assistant's more-info, or nothing.
+// Home Assistant's own form (`{ action: more-info }`) is read too.
+export const ER_TAPS = ["details", "more-info", "none"];
+export const erTapAction = (v) => {
+  const a = v && typeof v === "object" ? v.action : v;
+  return ER_TAPS.includes(a) ? a : "details";
+};
+
+// The Lovelace card a device's popup shows instead of the built-in detail (`popup_card`): the device's own, given on
+// its line of `entities`, else the card's; null when there is none.
+export const erPopupCard = (config, stat) => {
+  const own = (config?.entities || []).find((e) => e && typeof e === "object" && e.entity === stat && e.popup_card && typeof e.popup_card === "object");
+  const card = own?.popup_card || config?.popup_card;
+  return card && typeof card === "object" && !Array.isArray(card) ? card : null;
+};
+
+// `value` with `$entity` and `$name` replaced by the device's in every string, however deep (keys are left alone).
+export const erSubst = (value, vars) => {
+  if (typeof value === "string") return value.replace(/\$(entity|name)\b/g, (m, k) => vars[k] ?? m);
+  if (Array.isArray(value)) return value.map((v) => erSubst(v, vars));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, erSubst(v, vars)]));
+  return value;
+};
+
+// The edges of a chart's bars from `start` (a period's first midnight in `tz`): the hours of a day, the days of a week
+// or of a month, the months of a year; one more edge than bars.
+export const erEdges = (period, start, tz) => {
+  const w = erWall(start, tz);
+  if (period === "year") return Array.from({ length: 13 }, (_, i) => erDayStart(w.y, i, 1, tz));
+  if (period === "month") return Array.from({ length: new Date(w.y, w.m + 1, 0).getDate() + 1 }, (_, i) => erDayStart(w.y, w.m, w.d + i, tz));
+  if (period === "week") return Array.from({ length: 8 }, (_, i) => erDayStart(w.y, w.m, w.d + i, tz));
+  const end = erDayStart(w.y, w.m, w.d + 1, tz);
+  const edges = [];
+  for (let t = start; t < end; t += 3600000) edges.push(t);
+  return [...edges, end];
+};
+
+// The kWh of `rows` in each bar between `edges`; null for a bar that starts at or after `upTo` (still to come).
+export const erBuckets = (rows, edges, upTo = Number.POSITIVE_INFINITY) =>
+  edges.slice(0, -1).map((from, i) => (from >= upTo ? null : erSum(rows, from, edges[i + 1])));
+
+// A device's chart over a period (`range`: erRange): its bars so far (`cur`, null for the bars to come), the whole
+// period before (`prev`, drawn dotted), and the bar of the moment (`now`, the last one begun).
+export const erSeries = (period, rows, range, tz) => {
+  const edges = erEdges(period, range.start, tz);
+  const now = edges.findIndex((t, i) => i < edges.length - 1 && range.end > t && range.end <= edges[i + 1]);
+  return { edges, cur: erBuckets(rows, edges, range.end), prev: erBuckets(rows, erEdges(period, range.prev, tz), range.start), now };
+};

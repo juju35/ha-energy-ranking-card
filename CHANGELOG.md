@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 - 2026-12-05
+
+### Features
+- A tap on a device opens its detail popup at the top of the card (#12): its rank and share of the total, its trend and its rank in the period before, its kWh and cost today, this week and this month, a chart of the tab's period (by hour, day or month) with the whole period before dotted over it, its share of the home's consumption, and History and More info buttons. It works for the devices hanging under an upstream one and for their *Rest of…* line (the upstream device minus them), and closes on ✕, the veil, Escape, another tab, and as soon as the card leaves the screen.
+- New `tap_action` option: `details` (the popup, the default), `more-info` (Home Assistant's dialog, the former behaviour) or `none` (#12).
+- New `popup_card` option (YAML): any Lovelace card in the popup instead of the built-in detail — ha-utility-meter-card, `statistics-graph`… — with `$entity` and `$name` replaced by the device's; a device can have its own on its line of `entities` (#12).
+
 ## 1.3.0 - 2026-12-05
 
 ### Features
