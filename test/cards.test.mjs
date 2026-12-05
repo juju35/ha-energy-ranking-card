@@ -70,15 +70,36 @@ test("periods in Home Assistant's time zone", () => {
   assert.equal(er.erRange("day", t, 1, "Not/AZone").start, er.erRange("day", t, 1).start, "an unknown zone falls back to the browser's");
 });
 
-test("the Energy dashboard: devices, grid import and price, old and new formats", () => {
+test("the Energy dashboard: devices, grid import, price and the home's consumption, old and new formats", () => {
   const old = er.erFromPrefs({
-    energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.a", entity_energy_price: "sensor.price" }, { stat_energy_from: "sensor.b" }] }, { type: "solar", stat_energy_from: "sensor.pv" }],
+    energy_sources: [
+      { type: "grid", flow_from: [{ stat_energy_from: "sensor.a", entity_energy_price: "sensor.price" }, { stat_energy_from: "sensor.b" }], flow_to: [{ stat_energy_to: "sensor.out" }] },
+      { type: "solar", stat_energy_from: "sensor.pv" },
+      { type: "battery", stat_energy_from: "sensor.bat_out", stat_energy_to: "sensor.bat_in" },
+    ],
     device_consumption: [{ stat_consumption: "sensor.x", name: "Kettle" }, {}],
   });
-  assert.deepEqual(json(old), { devices: [{ stat: "sensor.x", name: "Kettle", parent: null }], grid: ["sensor.a", "sensor.b"], price: { entity: "sensor.price" } });
-  const neu = er.erFromPrefs({ energy_sources: [{ type: "grid", stat_energy_from: "sensor.c", number_energy_price: 0.2 }] });
-  assert.deepEqual(json(neu), { devices: [], grid: ["sensor.c"], price: { value: 0.2 } });
-  assert.deepEqual(json(er.erFromPrefs(null)), { devices: [], grid: [], price: null });
+  assert.deepEqual(json(old), {
+    devices: [{ stat: "sensor.x", name: "Kettle", parent: null }],
+    grid: ["sensor.a", "sensor.b"],
+    price: { entity: "sensor.price" },
+    plus: ["sensor.a", "sensor.b", "sensor.pv", "sensor.bat_out"],
+    minus: ["sensor.out", "sensor.bat_in"],
+  });
+  const neu = er.erFromPrefs({ energy_sources: [{ type: "grid", stat_energy_from: "sensor.c", stat_energy_to: "sensor.d", number_energy_price: 0.2 }] });
+  assert.deepEqual(json(neu), { devices: [], grid: ["sensor.c"], price: { value: 0.2 }, plus: ["sensor.c"], minus: ["sensor.d"] });
+  assert.deepEqual(json(er.erFromPrefs(null)), { devices: [], grid: [], price: null, plus: [], minus: [] });
+});
+
+test("the home's consumption: imports and production minus exports and charge, hour by hour, never below zero", () => {
+  const stats = {
+    grid: [{ start: 0, change: 0.2 }, { start: H, change: 0.1 }],
+    pv: [{ start: 0, change: 2 }, { start: H, change: 1 }],
+    out: [{ start: 0, change: 0.5 }, { start: H, change: 3 }],
+  };
+  const rows = er.erBalance(stats, ["grid", "pv"], ["out"]);
+  assert.deepEqual(json(rows.map((r) => [r.start, Number(r.change.toFixed(3))])), [[0, 1.7], [H, 0]]);
+  assert.deepEqual(json(er.erBalance({}, ["grid"], [])), []);
 });
 
 test("sums, costs at a fixed or an hourly price, trends, kinds", () => {
@@ -331,4 +352,156 @@ test("upstream devices: an intermediate device with nothing used, and a loop, hi
   assert.deepEqual(json(m.items.map((i) => i.name)), ["Plug", "B"]);
   assert.deepEqual(json(m.items[0].children.map((i) => i.name)), ["Server", "Plug"], "the server under the plug, then the rest");
   assert.deepEqual(json(m.items[1].children.map((i) => i.name)), ["A"], "the loop broken once");
+});
+
+test("solar and a battery: the total is the home's consumption, not the grid import alone (#10)", async () => {
+  const specs = {
+    "sensor.heat_pump": { cur: 6, prev: 6 },
+    "sensor.tv": { cur: 0.5, prev: 0.5 },
+    "sensor.grid_in": { cur: 0.3, prev: 4 },
+    "sensor.pv": { cur: 9, prev: 3 },
+    "sensor.grid_out": { cur: 1.5, prev: 0.5 },
+    "sensor.bat_out": { cur: 1, prev: 0 },
+    "sensor.bat_in": { cur: 0.8, prev: 0 },
+  };
+  const prefs = {
+    energy_sources: [
+      { type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_in", number_energy_price: 0.3 }], flow_to: [{ stat_energy_to: "sensor.grid_out" }] },
+      { type: "solar", stat_energy_from: "sensor.pv" },
+      { type: "battery", stat_energy_from: "sensor.bat_out", stat_energy_to: "sensor.bat_in" },
+    ],
+    device_consumption: [{ stat_consumption: "sensor.heat_pump", name: "Heat pump" }, { stat_consumption: "sensor.tv", name: "TV" }],
+  };
+  const card = await make("energy-ranking-card", {}, makeHass({ prefs, specs }));
+  const m = card._items;
+  // 0.3 + 9 + 1 - 1.5 - 0.8 = 8 kWh used at home today; 4 + 3 - 0.5 = 6.5 yesterday.
+  assert.equal(m.total.kwh.toFixed(1), "8.0");
+  assert.equal(m.total.prev.toFixed(1), "6.5");
+  assert.equal(m.other.kwh.toFixed(1), "1.5");
+  assert.equal(m.total.cost.toFixed(2), "2.40");
+  assert.match(card.shadowRoot.innerHTML, /<div class="subt">Today · 8\.0 kWh · €2\.40<\/div>/);
+  // Without the solar and battery meters, never less than the devices: 6.5 kWh, not 0.3.
+  const bare = await make("energy-ranking-card", {}, makeHass({ prefs: { ...prefs, energy_sources: [prefs.energy_sources[0]] }, specs }));
+  assert.equal(bare._items.total.kwh.toFixed(1), "6.5");
+  assert.equal(bare._items.other, null);
+});
+
+test("device_prices: a device, and what hangs under it, at its own price; the total cost follows (#10)", async () => {
+  const specs = {
+    "sensor.heat_pump": { cur: 6, prev: 6 },
+    "sensor.heating": { cur: 4, prev: 4 },
+    "sensor.ev": { cur: 10, prev: 10 },
+    "sensor.tv": { cur: 1, prev: 1 },
+    "sensor.grid_in": { cur: 20, prev: 20 },
+  };
+  const prefs = {
+    energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_in", number_energy_price: 0.3 }] }],
+    device_consumption: [
+      { stat_consumption: "sensor.heat_pump", name: "Heat pump" },
+      { stat_consumption: "sensor.heating", name: "Heating", included_in_stat: "sensor.heat_pump" },
+      { stat_consumption: "sensor.ev", name: "Wallbox" },
+      { stat_consumption: "sensor.tv", name: "TV" },
+    ],
+  };
+  const hass = makeHass({ prefs, specs });
+  hass.states["sensor.ev_tariff"] = { entity_id: "sensor.ev_tariff", state: "15", attributes: { unit_of_measurement: "ct/kWh" } };
+  const card = await make("energy-ranking-card", { device_prices: { "sensor.heat_pump": "0,2", "sensor.ev": "sensor.ev_tariff" } }, hass);
+  assert.ok(hass.ws.at(-1).statistic_ids.includes("sensor.ev_tariff"), "the price entity's statistics are asked for");
+  const m = card._items;
+  const cost = (id) => m.items.find((i) => i.id === id).cost.toFixed(2);
+  assert.equal(cost("sensor.ev"), "1.50");
+  assert.equal(cost("sensor.heat_pump"), "1.20");
+  assert.equal(m.items.find((i) => i.id === "sensor.heat_pump").children[0].cost.toFixed(2), "0.80", "downstream: the upstream device's price");
+  assert.equal(cost("sensor.tv"), "0.30");
+  // 20 kWh at 0.30 = 6.00, minus 10 kWh EV at 0.15 instead of 0.30 and 6 kWh heat pump at 0.20 instead of 0.30.
+  assert.equal(m.total.cost.toFixed(2), "3.90");
+  assert.equal(m.other.cost.toFixed(2), "0.90");
+});
+
+test("device_prices on a downstream device only: its upstream device and its rest stay right (#10)", async () => {
+  const specs = {
+    "sensor.wallbox": { cur: 12, prev: 12 },
+    "sensor.car_a": { cur: 10, prev: 10 },
+    "sensor.car_b": { cur: 2, prev: 2 },
+    "sensor.grid_in": { cur: 20, prev: 20 },
+  };
+  const prefs = {
+    energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_in", number_energy_price: 0.3 }] }],
+    device_consumption: [
+      { stat_consumption: "sensor.wallbox", name: "Wallbox" },
+      { stat_consumption: "sensor.car_a", name: "Car A", included_in_stat: "sensor.wallbox" },
+      { stat_consumption: "sensor.car_b", name: "Car B", included_in_stat: "sensor.wallbox" },
+    ],
+  };
+  const card = await make("energy-ranking-card", { device_prices: { "sensor.car_a": 0.1 } }, makeHass({ prefs, specs }));
+  const m = card._items;
+  const wallbox = m.items.find((i) => i.id === "sensor.wallbox");
+  const kid = (id) => wallbox.children.find((i) => i.id === id);
+  assert.equal(kid("sensor.car_a").cost.toFixed(2), "1.00");
+  assert.equal(kid("sensor.car_b").cost.toFixed(2), "0.60");
+  // 10 kWh at 0.10 + 2 kWh at 0.30, not 12 kWh at 0.30.
+  assert.equal(wallbox.cost.toFixed(2), "1.60");
+  // 20 kWh at 0.30 = 6.00, minus Car A's 10 kWh at 0.10 instead of 0.30.
+  assert.equal(m.total.cost.toFixed(2), "4.00");
+  assert.equal(m.other.cost.toFixed(2), "2.40");
+});
+
+test("cost_basis: grid — the total cost is the grid import's (the bill), with no cost on the Other line (#10)", async () => {
+  const specs = {
+    "sensor.heat_pump": { cur: 6, prev: 6 },
+    "sensor.grid_in": { cur: 1, prev: 1 },
+    "sensor.pv": { cur: 9, prev: 9 },
+  };
+  const prefs = {
+    energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_in", number_energy_price: 0.3 }] }, { type: "solar", stat_energy_from: "sensor.pv" }],
+    device_consumption: [{ stat_consumption: "sensor.heat_pump", name: "Heat pump" }],
+  };
+  const billed = (await make("energy-ranking-card", { cost_basis: "grid" }, makeHass({ prefs, specs })))._items;
+  assert.equal(billed.total.kwh.toFixed(1), "10.0");
+  assert.equal(billed.total.cost.toFixed(2), "0.30");
+  assert.equal(billed.other.kwh.toFixed(1), "4.0");
+  assert.equal(billed.other.cost, null);
+  const used = (await make("energy-ranking-card", {}, makeHass({ prefs, specs })))._items;
+  assert.equal(used.total.cost.toFixed(2), "3.00");
+  assert.equal(used.other.cost.toFixed(2), "1.20");
+});
+
+test("total_entity wins over the Energy dashboard's solar and grid export", async () => {
+  const specs = { "sensor.tv": { cur: 1, prev: 1 }, "sensor.main": { cur: 5, prev: 4 }, "sensor.pv": { cur: 9, prev: 9 }, "sensor.out": { cur: 3, prev: 3 } };
+  const prefs = {
+    energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_in", number_energy_price: 0.3 }], flow_to: [{ stat_energy_to: "sensor.out" }] }, { type: "solar", stat_energy_from: "sensor.pv" }],
+    device_consumption: [{ stat_consumption: "sensor.tv", name: "TV" }],
+  };
+  const hass = makeHass({ prefs, specs });
+  const m = (await make("energy-ranking-card", { total_entity: "sensor.main" }, hass))._items;
+  assert.equal(m.total.kwh.toFixed(1), "5.0");
+  assert.equal(m.total.prev.toFixed(1), "4.0");
+  const asked = hass.ws.find((w) => w.type === "recorder/statistics_during_period").statistic_ids;
+  assert.ok(!asked.includes("sensor.pv") && !asked.includes("sensor.out"), "the solar and export meters are not asked for");
+});
+
+test("the year tab adds solar production to the grid import, day by day and hour by hour (#10)", async () => {
+  // One device, the grid import and solar production: 1 kWh a day each, 0.1 kWh an hour on the days read hourly.
+  const prefs = {
+    energy_sources: [...PREFS.energy_sources, { type: "solar", stat_energy_from: "sensor.pv" }],
+    device_consumption: [PREFS.device_consumption[0]],
+  };
+  const hass = makeHass({ prefs });
+  const days = (from, to) => {
+    const rows = [];
+    for (let d = new Date(from); d.getTime() < to; d.setDate(d.getDate() + 1)) rows.push({ start: d.getTime(), change: 1 });
+    return rows;
+  };
+  const hours = (from, to) => Array.from({ length: Math.round((to - from) / H) }, (_, i) => ({ start: from + i * H, change: 0.1 }));
+  hass.callWS = async (msg) => {
+    hass.ws.push(msg);
+    if (msg.type === "energy/get_prefs") return prefs;
+    const rows = msg.period === "day" ? days(Date.parse(msg.start_time), Date.parse(msg.end_time)) : hours(Date.parse(msg.start_time), Date.parse(msg.end_time));
+    return Object.fromEntries(msg.statistic_ids.map((id) => [id, rows]));
+  };
+  const m = (await make("energy-ranking-card", { period: "year" }, hass))._items;
+  // 331.4 kWh each since 1 January (330 days + 14 hours): 662.8 kWh used, the device 331.4 of it.
+  assert.equal(m.total.kwh.toFixed(1), "662.8");
+  assert.equal(m.total.prev.toFixed(1), "662.8");
+  assert.equal(m.other.kwh.toFixed(1), "331.4");
 });

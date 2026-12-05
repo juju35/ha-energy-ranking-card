@@ -59,6 +59,14 @@ const erPlacePill = (head, row, ground) => {
   }
 };
 
+// A price of the config: a number (or a numeric string) per kWh, `{ value }`, or a price entity's id; null otherwise.
+const erPriceOf = (p) => {
+  if (p == null || p === "") return null;
+  if (typeof p === "string" && /^[a-z_]+\.[a-z0-9_]+$/i.test(p.trim())) return { entity: p.trim() };
+  const n = Number(typeof p === "string" ? p.replace(",", ".") : p);
+  return Number.isFinite(n) ? { value: n } : null;
+};
+
 // A statistics row's start in ms (recent Home Assistant sends numbers, older versions ISO strings).
 const erStartOf = (r) => (typeof r.start === "number" ? r.start : Date.parse(r.start));
 
@@ -135,7 +143,8 @@ class EnergyRankingCard extends RcCard {
     return ER_PERIODS.includes(p) ? p : "day";
   }
 
-  // The devices, the grid import and the price: the config's, else the Energy dashboard's.
+  // The devices, the grid import, the home's consumption (`plus` − `minus`), the price and the devices' own prices
+  // (`device_prices`: sensor → price per kWh or price entity): the config's, else the Energy dashboard's.
   _sources(prefs) {
     const c = this._config;
     const listed = (c.entities || [])
@@ -144,8 +153,15 @@ class EnergyRankingCard extends RcCard {
     const from = erFromPrefs(prefs);
     const devices = listed.length ? listed : from.devices;
     const grid = c.total_entity ? [c.total_entity] : from.grid;
-    const price = Number.isFinite(Number(c.price)) && c.price !== "" && c.price != null ? { value: Number(c.price) } : c.price_entity ? { entity: c.price_entity } : from.price;
-    return { devices, grid, price };
+    const plus = c.total_entity ? [c.total_entity] : from.plus;
+    const minus = c.total_entity ? [] : from.minus;
+    const price = erPriceOf(c.price) || (c.price_entity ? { entity: c.price_entity } : from.price);
+    const own = {};
+    for (const [stat, p] of Object.entries(c.device_prices && typeof c.device_prices === "object" ? c.device_prices : {})) {
+      const v = erPriceOf(p);
+      if (v) own[stat] = v;
+    }
+    return { devices, grid, plus, minus, price, own };
   }
 
   // The settings of the Energy dashboard, then the statistics of the period and of the one before it (hourly; daily for
@@ -159,7 +175,8 @@ class EnergyRankingCard extends RcCard {
       if (!this._config.entities?.length && !this._prefs) this._prefs = await Promise.resolve(h.callWS({ type: "energy/get_prefs" })).catch(() => ({}));
       const src = this._sources(this._prefs);
       const range = erRange(period, Date.now(), erFirstDay(h), erTz(h));
-      const ids = [...new Set([...src.devices.map((d) => d.stat), ...src.grid, ...(src.price?.entity ? [src.price.entity] : [])])];
+      const prices = [src.price, ...Object.values(src.own)].map((p) => p?.entity).filter(Boolean);
+      const ids = [...new Set([...src.devices.map((d) => d.stat), ...src.plus, ...src.minus, ...prices])];
       const ask = (from, to, step) =>
         Promise.resolve(
           h.callWS({
@@ -191,7 +208,7 @@ class EnergyRankingCard extends RcCard {
   // What the statistics depend on: a change of period or of sources asks for them again.
   _key() {
     const c = this._config;
-    return JSON.stringify([this._period(), c.entities, c.total_entity, c.price, c.price_entity]);
+    return JSON.stringify([this._period(), c.entities, c.total_entity, c.price, c.price_entity, c.device_prices]);
   }
 
   _fmt(n, digits) {
@@ -229,27 +246,61 @@ class EnergyRankingCard extends RcCard {
     if (!d || d.period !== period) return { ...base, state: "loading" };
     const { range, src, stats } = d;
     if (!src.devices.length) return { ...base, state: "nosource" };
-    const pe = src.price?.entity;
-    const scale = pe ? erPriceScale(h.states?.[pe]?.attributes?.unit_of_measurement) : 1;
-    const stateNow = pe ? Number(h.states?.[pe]?.state) * scale : NaN;
-    const fixed = src.price?.value ?? (Number.isFinite(stateNow) ? stateNow : undefined);
-    const pricing = { prices: erPrices(pe ? stats[pe] : null, scale), fixed };
+    // A price ({ value } or { entity }) as the hourly prices and the price now (a price entity's state, scaled).
+    const pricingOf = (p) => {
+      const pe = p?.entity;
+      const scale = pe ? erPriceScale(h.states?.[pe]?.attributes?.unit_of_measurement) : 1;
+      const stateNow = pe ? Number(h.states?.[pe]?.state) * scale : NaN;
+      return { prices: erPrices(pe ? stats[pe] : null, scale), fixed: p?.value ?? (Number.isFinite(stateNow) ? stateNow : undefined) };
+    };
+    const pricing = pricingOf(src.price);
+    const fixed = pricing.fixed;
     const variable = pricing.prices.size > 0;
     const show = c.show_cost !== false;
-    const measure = (id) => {
-      const rows = stats[id] || [];
+    const measureRows = (rows, at = pricing) => {
       const kwh = erSum(rows, range.start, range.end);
       const prev = erSum(rows, range.prev, range.prevEnd);
-      return { kwh, prev, cost: show ? erCost(rows, range.start, range.end, pricing) : null, trend: erTrend(kwh, prev) };
+      return { kwh, prev, cost: show ? erCost(rows, range.start, range.end, at) : null, trend: erTrend(kwh, prev) };
+    };
+    // Upstream devices (the Energy dashboard's `included_in_stat`): their downstream devices are inside their meter (#3).
+    const { parentOf, upstream } = erNesting(src.devices);
+    // A device's own price (`device_prices`, #10): its own, else the closest upstream device's, else the grid's.
+    const ownOf = (id) => {
+      for (let p = id; p; p = parentOf.get(p)) if (src.own[p]) return { stat: p, price: src.own[p] };
+      return null;
+    };
+    const ownPricing = new Map(Object.entries(src.own).map(([stat, p]) => [stat, pricingOf(p)]));
+    const pricingFor = (id) => {
+      const own = ownOf(id);
+      return own ? ownPricing.get(own.stat) : pricing;
     };
     const all = src.devices.map((dev) => {
       const name = erName(h, dev.stat, dev.name);
       const kind = erKind(`${name} ${dev.stat}`);
       const icon = h.states?.[dev.stat]?.attributes?.icon || h.entities?.[dev.stat]?.icon || kind.icon;
-      return { id: dev.stat, name, icon, color: kind.color, ...measure(dev.stat) };
+      return { id: dev.stat, name, icon, color: kind.color, ...measureRows(stats[dev.stat] || [], pricingFor(dev.stat)) };
     });
-    // Upstream devices (the Energy dashboard's `included_in_stat`): their downstream devices are inside their meter (#3).
-    const { parentOf, upstream } = erNesting(src.devices);
+    // An upstream device's cost counts each downstream device at the downstream device's own price: its kWh at its
+    // own price, plus, for each direct downstream device, that device's cost minus the same kWh at the upstream price
+    // (nothing when they share a price). Deepest first, so a chain of prices adds up.
+    const byId = new Map(all.map((i) => [i.id, i]));
+    const kids = new Map();
+    for (const [child, parent] of parentOf) if (byId.has(parent)) kids.set(parent, [...(kids.get(parent) || []), child]);
+    const costAt = (id, at) => erCost(stats[id] || [], range.start, range.end, at);
+    const settled = new Set();
+    const settle = (id) => {
+      const item = byId.get(id);
+      if (settled.has(id)) return item.cost;
+      settled.add(id);
+      for (const child of kids.get(id) || []) {
+        const own = settle(child);
+        const atParent = costAt(child, pricingFor(id));
+        if (item.cost != null && own != null && atParent != null) item.cost += own - atParent;
+      }
+      if (item.cost != null) item.cost = Math.max(0, item.cost);
+      return item.cost;
+    };
+    if (show) for (const i of all) settle(i.id);
     const hide = c.hide_upstream === true;
     const ranked = all
       .filter((i) => i.kwh > 0 && !(hide && upstream.has(i.id)))
@@ -274,20 +325,37 @@ class EnergyRankingCard extends RcCard {
     const rows = hide ? ranked : nest(ranked);
     const items = rows.slice(0, Math.max(1, Math.round(Number(c.max_items) || 5)));
     const sum = (list, k) => list.reduce((s, i) => s + (i[k] || 0), 0);
-    const grid = src.grid.length ? src.grid.map((id) => measure(id)) : null;
-    // Without a grid meter, the total is the devices that no other listed device already counts.
+    // The total: the home's consumption as the Energy dashboard counts it — grid import, plus solar production and
+    // battery discharge, minus grid export and battery charge (#10) — or `total_entity`; never less than the devices
+    // that no other listed device already counts, which are the total without a grid meter.
     const roots = all.filter((i) => !parentOf.has(i.id));
-    const total = grid
-      ? { kwh: sum(grid, "kwh"), prev: sum(grid, "prev"), cost: show && grid.every((g) => g.cost != null) ? sum(grid, "cost") : null }
-      : { kwh: sum(roots, "kwh"), prev: sum(roots, "prev"), cost: show && roots.every((i) => i.cost != null) ? sum(roots, "cost") : null };
-    // What the devices do not measure, the ones beyond `max_items` included: the grid import minus the devices listed,
-    // each counted once — a device shown with its upstream device already inside it.
+    const devs = { kwh: sum(roots, "kwh"), prev: sum(roots, "prev"), cost: show && roots.every((i) => i.cost != null) ? sum(roots, "cost") : null };
+    let total = devs;
+    // The devices with a price of their own change the total cost by what they cost minus the same kWh at the main
+    // price; with `cost_basis: grid`, the total cost is instead what the grid import costs (the bill).
+    const delta = roots.reduce((d, i) => {
+      const atMain = costAt(i.id, pricing);
+      return i.cost != null && atMain != null ? d + i.cost - atMain : d;
+    }, 0);
+    const billed = c.cost_basis === "grid";
+    if (src.plus.length) {
+      const home = measureRows(erBalance(stats, src.plus, src.minus));
+      const bill = billed ? measureRows(erBalance(stats, src.grid, [])).cost : null;
+      const cost = billed ? bill : home.cost != null ? home.cost + delta : null;
+      total = {
+        kwh: Math.max(home.kwh, devs.kwh),
+        prev: Math.max(home.prev, devs.prev),
+        cost: !billed && cost != null && devs.cost != null ? Math.max(cost, devs.cost) : cost,
+      };
+    }
+    // What the devices do not measure, the ones beyond `max_items` included: the total minus the devices listed, each
+    // counted once — a device shown with its upstream device already inside it. No cost when the total is the bill.
     const shownIds = new Set(items.map((i) => i.id));
     const covered = items.filter((i) => !erHasAncestor(i.id, shownIds, parentOf));
     const shownKwh = sum(covered, "kwh");
     let other = null;
     if (c.show_other !== false && total.kwh - shownKwh > 0.005) {
-      const cost = total.cost != null && covered.every((i) => i.cost != null) ? Math.max(0, total.cost - sum(covered, "cost")) : null;
+      const cost = !billed && total.cost != null && covered.every((i) => i.cost != null) ? Math.max(0, total.cost - sum(covered, "cost")) : null;
       other = { kwh: total.kwh - shownKwh, cost };
     }
     return {
@@ -603,6 +671,10 @@ const erSchema = (booleans) => (lang) => [
   { name: "price", selector: { number: { min: 0, max: 10, step: 0.0001, mode: "box" } } },
   { name: "price_entity", selector: { entity: { domain: ["sensor", "input_number", "number"] } } },
   { name: "currency", selector: { text: {} } },
+  {
+    name: "cost_basis",
+    selector: { select: { mode: "dropdown", options: ["consumption", "grid"].map((value) => ({ value, label: rcT(ER_I18N, lang, `ed_cost_basis_${value}`) })) } },
+  },
   ...rcBooleans(...booleans),
   {
     name: "illustration_theme",

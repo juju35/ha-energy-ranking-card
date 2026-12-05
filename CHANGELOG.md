@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 - 2026-12-05
+
+### Features
+- New `device_prices` option (YAML): a price of their own for some devices — a price per kWh or a price entity per energy sensor (a heat pump or a wallbox on a cheaper tariff) — without listing every device; a downstream device takes its upstream device's price, an upstream device counts each downstream device at the downstream device's price, and the total cost counts them at theirs (#10).
+- New `cost_basis` option: the total cost as the home's consumption at the grid price (`consumption`, the default) or as what the grid import costs (`grid`, the bill) (#10).
+
+### Fixes
+- The total of the subtitle, the trend and the *Other and unmeasured* line is the home's consumption as the Energy dashboard counts it — grid import, plus solar production and battery discharge, minus grid export and battery charge — instead of the grid import alone, which solar panels or a battery could bring well below what the devices used; it is never less than the devices (#10).
+
 ## 1.2.0 - 2026-12-03
 
 ### Features
