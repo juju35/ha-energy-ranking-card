@@ -232,6 +232,8 @@ class EnergyRankingCard extends RcCard {
     }
     this._sig = null;
     this._render();
+    // The built-in detail open: its other periods and its chart follow the card's data (a new hour, a new day).
+    if (this._pop && !this._embedMode && this._popData) this._fetchPop(this._popToken);
   }
 
   // The statistics of `ids` over [from, to), by `step` (hour, day, month); nothing when the request fails.
@@ -694,8 +696,10 @@ class EnergyRankingCard extends RcCard {
     if (this._period() === "year") ranges.year = at("year");
     const from = Math.min(ranges.day.prev, ranges.week.prev, ranges.month.prev);
     const asks = [this._ask(ids, from, now, "hour"), ranges.year ? this._ask(ids, ranges.year.prev, now, "month") : {}];
+    const ask = (this._popAsk = (this._popAsk || 0) + 1);
     const [hourly, monthly] = (await Promise.all(asks)).map(erNorm);
-    if (token !== this._popToken) return;
+    // Dropped once the popup closed or moved on, or when a later request (a refresh) was sent; the data shown until then.
+    if (token !== this._popToken || ask !== this._popAsk) return;
     this._popN = (this._popN || 0) + 1;
     this._popData = { n: this._popN, root, rest: t.rest, prices, ranges, hourly, monthly };
     this._drawPop(this._items);

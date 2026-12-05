@@ -1090,3 +1090,41 @@ test("Tab from the dialog itself (opened by a pointer) goes to ✕, Shift+Tab to
   key(x, false);
   assert.deepEqual([x.focused, prevented], [1, 2]);
 });
+
+test("the open detail follows the card's refreshes, its data kept until the new one comes; not a popup_card", async () => {
+  const hass = makeHass();
+  const card = await make("energy-ranking-card", {}, hass);
+  open(card, { id: "sensor.oven_energy" });
+  await settled();
+  const first = card._popData;
+  assert.ok(first);
+  const answer = hass.callWS;
+  const pending = [];
+  hass.callWS = (msg) => new Promise((resolve) => pending.push(() => resolve(answer(msg))));
+  card._fetch();
+  await settled();
+  pending.shift()(); // the card's own statistics
+  await settled();
+  assert.equal(pending.length, 1, "the popup's statistics asked for again");
+  assert.equal(card._popData, first, "the old data shown meanwhile");
+  // A second refresh before the first answer: only the last answer is kept.
+  card._fetchPop(card._popToken);
+  const late = pending.shift();
+  pending.shift()();
+  await settled();
+  const second = card._popData;
+  assert.ok(second.n > first.n);
+  late();
+  await settled();
+  assert.equal(card._popData, second, "an older answer dropped");
+  hass.callWS = answer;
+  // popup_card: nothing asked.
+  card._closePop();
+  card._embedMode = true;
+  card._pop = { id: "sensor.oven_energy" };
+  card._popData = second;
+  const asked = hass.ws.length;
+  await card._fetch();
+  await settled();
+  assert.equal(hass.ws.filter((m) => m.type === "recorder/statistics_during_period").length, hass.ws.slice(0, asked).filter((m) => m.type === "recorder/statistics_during_period").length + 1, "the card's own request only");
+});

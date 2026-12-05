@@ -231,7 +231,7 @@ popup_cards:
 - **Total and subtitle**: the period, the home's consumption and its cost. The consumption is counted as on the Energy dashboard — grid import, plus solar production and battery discharge, minus grid export and battery charge, hour by hour — or read from `total_entity`; never less than the devices that no other listed device counts (the total when there is no grid meter)
 - **Other and unmeasured**: the total minus the devices listed; never below zero
 - **Header icon**: in the status colour — amber when the total is up, green when it is down, blue when stable, grey with no data
-- **Device detail**: the device's statistics and those of the devices under it, in one request hour by hour from the start of last month (plus month by month from the start of last year on the Year tab), asked for when its popup opens. Its other periods are priced as the card prices them: at its own price (`device_prices`) or the main one, the devices under it at theirs; the rest of an upstream device is the upstream device minus every device under it, hour by hour, at the upstream price
+- **Device detail**: the device's statistics and those of the devices under it, in one request hour by hour from the start of last month (plus month by month from the start of last year on the Year tab), asked for when its popup opens and again each time the card refreshes while it stays open (a new hour, a new day). Its other periods are priced as the card prices them: at its own price (`device_prices`) or the main one, the devices under it at theirs; the rest of an upstream device is the upstream device minus every device under it, hour by hour, at the upstream price
 - **Read only**: the card calls no action
 
 ## Development
