@@ -1039,3 +1039,37 @@ test("the built-in detail is built once per change, not on each update of Home A
   card.hass = { ...hass, language: "fr", locale: { language: "fr" } };
   assert.notEqual(card._detail, detail);
 });
+
+// ── Detail popup: follow-up review ───────────────────────────────────────────
+test("the card is its own stacking context: the popup's layer stays under Home Assistant's header and buttons", () => {
+  const css = cards["energy-ranking-card"].styles;
+  assert.match(css, /:host \{ position: relative; isolation: isolate; \}/);
+  assert.match(css, /var\(--ha-card-border-radius, var\(--ha-border-radius-lg, 12px\)\)/);
+});
+
+test("the layer fits ha-card's border and corners as drawn (card-mod, a theme), read at open", async () => {
+  const card = await make("energy-ranking-card");
+  const styles = {
+    borderTopStyle: "none", borderRightStyle: "none", borderBottomStyle: "none", borderLeftStyle: "none",
+    borderTopWidth: "1px", borderRightWidth: "1px", borderBottomWidth: "1px", borderLeftWidth: "1px",
+    borderTopLeftRadius: "24px", borderTopRightRadius: "24px", borderBottomRightRadius: "24px", borderBottomLeftRadius: "24px",
+  };
+  er.window.getComputedStyle = () => styles;
+  try {
+    card._box.querySelector = (s) => (s === "ha-card" ? {} : null);
+    open(card, { id: "sensor.oven_energy" });
+    assert.equal(card._popEl.style.inset, "0px 0px 0px 0px", "no border: up to the edge");
+    assert.equal(card._popEl.style.borderRadius, "24px 24px 24px 24px");
+    card._closePop();
+    Object.assign(styles, { borderTopStyle: "solid", borderRightStyle: "solid", borderBottomStyle: "solid", borderLeftStyle: "solid", borderTopLeftRadius: "50%" });
+    open(card, { id: "sensor.oven_energy" });
+    assert.equal(card._popEl.style.inset, "1px 1px 1px 1px");
+    assert.equal(card._popEl.style.borderRadius, undefined, "a percentage: the stylesheet's");
+    card._closePop();
+    styles.borderTopLeftRadius = "24px";
+    open(card, { id: "sensor.oven_energy" });
+    assert.equal(card._popEl.style.borderRadius, "23px 23px 23px 23px", "inside the border");
+  } finally {
+    delete er.window.getComputedStyle;
+  }
+});

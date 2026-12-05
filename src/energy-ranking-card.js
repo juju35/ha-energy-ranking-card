@@ -623,6 +623,7 @@ class EnergyRankingCard extends RcCard {
     this._drawPop(this._items);
     const els = this._popEls;
     if (!els) return;
+    this._fitLayer();
     // Modal: the card under the veil leaves the focus order (the popup keeps Tab inside it too, see _makeLayer).
     if (this._box) this._box.inert = true;
     // Anchored at the top of the card, and brought on screen when the card is taller than it (a low row on a phone).
@@ -745,6 +746,26 @@ class EnergyRankingCard extends RcCard {
     el.hass = this._hass;
     this._embed = el;
     this._drawPop(this._items);
+  }
+
+  // The layer inside ha-card's border, its corners rounded as ha-card's are drawn (a theme, card-mod), read at open;
+  // the stylesheet's variables otherwise.
+  _fitLayer() {
+    const card = this._box?.querySelector?.("ha-card");
+    const cs = card && window.getComputedStyle?.(card);
+    const st = this._popEl?.style;
+    if (!cs || !st) return;
+    const px = (v) => parseFloat(v);
+    const sides = ["Top", "Right", "Bottom", "Left"].map((k) => (cs[`border${k}Style`] === "none" ? 0 : px(cs[`border${k}Width`]) || 0));
+    st.inset = sides.map((v) => `${v}px`).join(" ");
+    const corner = (k, a, b) => {
+      const v = String(cs[`border${k}Radius`] || "");
+      const r = /^[\d.]+px$/.test(v) ? px(v) : NaN; // a percentage or an ellipse: the stylesheet's
+      return Number.isFinite(r) ? `${Math.max(0, r - Math.max(a, b))}px` : null;
+    };
+    const [t, r, b, l] = sides;
+    const radii = [corner("TopLeft", t, l), corner("TopRight", t, r), corner("BottomRight", b, r), corner("BottomLeft", b, l)];
+    if (radii.every(Boolean)) st.borderRadius = radii.join(" ");
   }
 
   // The popup's layer: the veil, then the dialog — its header, its body (the built-in detail or the card of
@@ -978,12 +999,13 @@ class EnergyRankingCard extends RcCard {
     ha-card.notap .kid[data-id]:hover { background: none; }
     /* Detail popup (#12): at the top of the card (never centred), over a veil on the card; as tall as the card at
        most, scrolling inside, the card a little taller while it is open when it is short. Its layer sits beside ha-card
-       (out of what a redraw rewrites), over the host. */
-    :host { position: relative; }
+       (out of what a redraw rewrites), over the host — whose own stacking context (isolation) keeps it under Home
+       Assistant's header, buttons and tabs; its inset and corners follow ha-card's as drawn (_fitLayer). */
+    :host { position: relative; isolation: isolate; }
     .paint { display: contents; }
     :host([popped]) ha-card { min-height: 420px; }
     .layer { position: absolute; inset: var(--ha-card-border-width, 1px); z-index: 5; overflow: hidden; container-type: inline-size;
-             border-radius: calc(var(--ha-card-border-radius, 12px) - var(--ha-card-border-width, 1px)); }
+             border-radius: calc(var(--ha-card-border-radius, var(--ha-border-radius-lg, 12px)) - var(--ha-card-border-width, 1px)); }
     .scrim { position: absolute; inset: 0; background: color-mix(in srgb, #000 28%, transparent);
              -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px); }
     .layer.dk .scrim { background: color-mix(in srgb, #000 50%, transparent); }
