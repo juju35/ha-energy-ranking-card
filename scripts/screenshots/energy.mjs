@@ -11,6 +11,8 @@ const SHOTS = [
   ["er-week", "energy-ranking-card", { scene: "week" }],
   ["er-month", "energy-ranking-card", { scene: "month" }],
   ["er-none", "energy-ranking-card", { scene: "none" }],
+  // The Now tab (#15): the power each device draws at the moment.
+  ["er-now", "energy-ranking-card", { scene: "now" }],
   ["er-narrow", "energy-ranking-card", { scene: "day", width: 300 }],
   ["er-classic", "energy-ranking-card", { scene: "day", config: { illustration: false } }],
   ["er-upstream", "energy-ranking-card", { scene: "upstream" }],

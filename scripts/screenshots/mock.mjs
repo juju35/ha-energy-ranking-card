@@ -28,7 +28,8 @@ const DAY = {
   "sensor.grid_import": [14.2, 12.7],
 };
 
-// `scene`: day (more than yesterday), week (less than last week), month (about the same), none (nothing measured).
+// `scene`: day (more than yesterday), week (less than last week), month (about the same), none (nothing measured),
+// now (the devices' power at the moment).
 // Each statistic: [kWh in the current stretch, kWh in the same stretch before].
 const SCENES = {
   day: { period: "day", specs: DAY },
@@ -57,6 +58,19 @@ const SCENES = {
     },
   },
   none: { period: "day", specs: {} },
+  // The Now tab (#15): each device's power sensor (W), given by the Energy dashboard (`stat_rate`); no statistics.
+  now: {
+    period: "now",
+    specs: {},
+    power: {
+      "sensor.water_heater_energy": 2150,
+      "sensor.washing_machine_energy": 480,
+      "sensor.oven_energy": 1320,
+      "sensor.fridge_energy": 86,
+      "sensor.air_conditioner_energy": 0,
+      "sensor.desk_pc_energy": 142,
+    },
+  },
   // The water heater's detail popup (#12): its own kWh for today, this week and this month.
   detail: {
     period: "day",
@@ -157,6 +171,12 @@ export const pageScript = () => `(() => {
 export const setup = (s) => {
   const v = SCENES[s.scene];
   const states = Object.fromEntries(Object.entries(NAMES).map(([id, name]) => [id, st(id, "100", { friendly_name: `${name} Energy`, unit_of_measurement: "kWh", device_class: "energy" })]));
+  // A power sensor beside each energy sensor of the scene that has one (sensor.oven_energy → sensor.oven_power).
+  const powerOf = (id) => id.replace(/_energy$/, "_power");
+  for (const [id, w] of Object.entries(v.power || {})) {
+    states[powerOf(id)] = st(powerOf(id), String(w), { friendly_name: `${NAMES[id]} Power`, unit_of_measurement: "W", device_class: "power" });
+  }
+  const rate = (id) => (v.power && id in v.power ? { stat_rate: powerOf(id) } : {});
   const entities = Object.fromEntries(Object.keys(NAMES).map((id) => [id, { entity_id: id, device_id: `dev_${id}` }]));
   const devices = Object.fromEntries(Object.entries(NAMES).map(([id, name]) => [`dev_${id}`, { name }]));
   return {
@@ -171,7 +191,7 @@ export const setup = (s) => {
         energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_import", number_energy_price: 0.1952 }], flow_to: [] }],
         device_consumption: v.devices
           ? v.devices.map(([stat_consumption, included_in_stat]) => ({ stat_consumption, ...(included_in_stat ? { included_in_stat } : {}) }))
-          : Object.keys(NAMES).slice(0, 6).map((stat_consumption) => ({ stat_consumption })),
+          : Object.keys(NAMES).slice(0, 6).map((stat_consumption) => ({ stat_consumption, ...rate(stat_consumption) })),
       },
       __specs: v.specs,
     },

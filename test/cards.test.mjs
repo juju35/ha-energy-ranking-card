@@ -82,7 +82,7 @@ test("the Energy dashboard: devices, grid import, price and the home's consumpti
     device_consumption: [{ stat_consumption: "sensor.x", name: "Kettle" }, {}],
   });
   assert.deepEqual(json(old), {
-    devices: [{ stat: "sensor.x", name: "Kettle", parent: null }],
+    devices: [{ stat: "sensor.x", name: "Kettle", parent: null, power: null }],
     grid: ["sensor.a", "sensor.b"],
     price: { entity: "sensor.price" },
     plus: ["sensor.a", "sensor.b", "sensor.pv", "sensor.bat_out"],
@@ -1150,4 +1150,86 @@ test("a Rest of… popup's current tile comes from the same hour-by-hour data as
   assert.deepEqual(tile(card, "Today"), ["7.7 kWh", undefined]);
   assert.equal(card._popPeriod("day").kwh.toFixed(1), "7.7");
   assert.equal(card._items.items[0].children.find((k) => k.rest).kwh, ranked, "the ranking keeps its own numbers");
+});
+
+test("rolling periods (#16): the last 7, 30 and 365 days from midnight, against as many days before", () => {
+  const week = er.erRange("week", NOW, 1, undefined, true);
+  assert.deepEqual(json(week), { start: at(11, 21), end: NOW, prev: at(11, 14), prevEnd: at(11, 20, 14), rolling: 7 });
+  const month = er.erRange("month", NOW, 1, undefined, true);
+  assert.equal(month.start, at(10, 29));
+  assert.equal(month.prev, at(9, 29));
+  assert.equal(month.rolling, 30);
+  const year = er.erRange("year", NOW, 1, undefined, true);
+  assert.equal(year.start, at(11, 28, 0, 2025));
+  assert.equal(year.prev, at(11, 28, 0, 2024));
+  assert.equal(year.today, at(11, 27));
+  // The day stays today
+  assert.deepEqual(json(er.erRange("day", NOW, 1, undefined, true)), json(er.erRange("day", NOW, 1)));
+  // Chart bars: a day each, or twelve bars of about a month over the 365 days
+  assert.equal(er.erEdges("week", week.start, undefined, 7).length, 8);
+  assert.equal(er.erEdges("month", month.start, undefined, 30).length, 31);
+  const y = er.erEdges("year", year.start, undefined, 365);
+  assert.equal(y.length, 13);
+  assert.equal(y[12], at(11, 28));
+});
+
+test("rolling periods (#16): tabs, subtitle and pill say the days", async () => {
+  const card = await make("energy-ranking-card", { period: "week", period_mode: "rolling" });
+  const html = painted(card);
+  assert.match(html, />7 days<\/button>/);
+  assert.match(html, />30 days<\/button>/);
+  assert.match(html, />365 days<\/button>/);
+  assert.match(html, />Day<\/button>/);
+  assert.match(html, /Last 7 days · /);
+  assert.match(html, /vs previous 7 days/);
+  const ask = card._hass.ws.find((m) => m.type === "recorder/statistics_during_period");
+  assert.equal(Date.parse(ask.start_time), at(11, 14));
+});
+
+test("Now tab (#15): the devices' power from their power sensors, nested, live", async () => {
+  const prefs = {
+    ...PREFS,
+    device_consumption: [
+      { stat_consumption: "sensor.water_heater_energy", stat_rate: "sensor.water_heater_power" },
+      { stat_consumption: "sensor.oven_energy", stat_rate: "sensor.oven_power" },
+      { stat_consumption: "sensor.fridge_energy", stat_rate: "sensor.fridge_power", included_in_stat: "sensor.oven_energy" },
+      { stat_consumption: "sensor.desk_pc_energy" },
+    ],
+  };
+  const hass = makeHass({ prefs });
+  hass.states["sensor.water_heater_power"] = { state: "2.1", attributes: { unit_of_measurement: "kW" } };
+  hass.states["sensor.oven_power"] = { state: "900", attributes: { unit_of_measurement: "W" } };
+  hass.states["sensor.fridge_power"] = { state: "85", attributes: { unit_of_measurement: "W" } };
+  const card = await make("energy-ranking-card", { period: "now" }, hass);
+  const m = card._items;
+  assert.equal(m.state, "ok");
+  assert.deepEqual(json(m.items.map((i) => [i.name, i.kwh])), [["Water heater", 2100], ["Oven", 900]]);
+  assert.equal(m.items[1].children[0].name, "Fridge");
+  assert.equal(m.total.kwh, 3000);
+  assert.equal(m.other, null);
+  const html = painted(card);
+  assert.match(html, />Now<\/button>/);
+  assert.match(html, /<span class="rkwh">2\.10 kW<\/span>/);
+  assert.match(html, /<span class="rkwh">85 W<\/span>/);
+  assert.match(html, /<span class="bpt">Live<\/span>/);
+  assert.match(html, /Now · 3\.00 kW/);
+  assert.ok(!hass.ws.some((w) => w.type === "recorder/statistics_during_period"), "no statistics for Now");
+  // A total power sensor brings the Other line
+  const withTotal = await make("energy-ranking-card", { period: "now", total_power_entity: "sensor.home_power" }, Object.assign(hass, { ws: [] }));
+  hass.states["sensor.home_power"] = { state: "3.6", attributes: { unit_of_measurement: "kW" } };
+  withTotal._sig = null;
+  withTotal._render();
+  assert.equal(Math.round(withTotal._items.other.kwh), 600);
+});
+
+test("Now tab (#15): offered only with power sensors; YAML `power` on entities", async () => {
+  const plain = await make("energy-ranking-card");
+  assert.doesNotMatch(painted(plain), />Now<\/button>/);
+  const hass = makeHass();
+  hass.states["sensor.oven_power"] = { state: "0", attributes: { unit_of_measurement: "W" } };
+  const card = await make("energy-ranking-card", { period: "now", entities: [{ entity: "sensor.oven_energy", power: "sensor.oven_power" }] }, hass);
+  assert.equal(card._items.state, "none");
+  assert.match(painted(card), /No device drawing power right now/);
+  const none = await make("energy-ranking-card", { period: "now" });
+  assert.equal(none._items.state, "nopower");
 });

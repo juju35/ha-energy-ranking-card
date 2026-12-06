@@ -40,7 +40,8 @@ A Lovelace card that **ranks the devices using the most energy** today, this wee
 
 - **The devices ranked** by their energy over the period, with a bar against the first, their kWh and their cost
 - **A trend for each one**: up, down or stable against the same stretch of the period before (today against yesterday up to the same hour, this week against last week up to the same point, this month against last month, this year against last year)
-- **Day / Week / Month / Year** tabs right on the card
+- **Day / Week / Month / Year** tabs right on the card, as calendar periods (this week, this month, this year) or rolling ones (`period_mode: rolling`: the last 7, 30 and 365 days)
+- **Now**: the power each device draws at the moment, from the power sensors of the Energy dashboard's devices (or `power` in `entities`), ranked and grouped the same way, updated live
 - **Other and unmeasured**: the grid import minus what the devices shown measure (the devices beyond `max_items` included)
 - **Costs** at the Energy dashboard's price, a fixed price or a price entity; with a price entity that has statistics, each hour at its own price (variable tariffs, spot prices). Prices in €/MWh or cents per kWh are converted
 - **No setup**: the devices, the grid import and the price come from the Energy dashboard; a list of sensors can replace them
@@ -136,9 +137,11 @@ type: custom:energy-ranking-mini-card
 | `show_title` | boolean | `true` | Both: show the title |
 | `show_subtitle` | boolean | `true` | Both: the period, the home's total consumption over it and its cost under the title |
 | `navigation_path` | string | | Both: a tap on the header opens this dashboard path |
-| `period` | string | `day` | Both: the period shown first — `day`, `week`, `month` or `year` |
-| `entities` | list | the Energy dashboard's devices | Both: energy sensors to rank, **instead of** the Energy dashboard's whole list (its upstream devices included); an item can be `{ entity, name, included_in, popup_card }` (YAML only — `included_in`: the upstream sensor that already counts this one; `popup_card`: this device's own card in its popup) |
+| `period` | string | `day` | Both: the period shown first — `now`, `day`, `week`, `month` or `year` |
+| `period_mode` | string | `calendar` | Both: `calendar` — this week (from Home Assistant's first weekday), this month (from the 1st) and this year (from 1 January); `rolling` — the last 7, 30 and 365 days, today included, against the same number of days before. The day stays today |
+| `entities` | list | the Energy dashboard's devices | Both: energy sensors to rank, **instead of** the Energy dashboard's whole list (its upstream devices included); an item can be `{ entity, name, included_in, power, popup_card }` (YAML only — `included_in`: the upstream sensor that already counts this one; `power`: its power sensor, for the Now tab; `popup_card`: this device's own card in its popup) |
 | `total_entity` | string | the Energy dashboard's home consumption | Both: the total consumption, whose part the devices do not measure is the *Other* line |
+| `total_power_entity` | string | | Both: the home's power, for the Now tab — the part the devices do not draw is the *Other* line; without it, the total is the devices' sum |
 | `max_items` | number | `5` | Both: the devices listed (1 to 20); the others count in *Other* |
 | `tap_action` | string | `details` | Both: a tap on a device — `details` (its [detail popup](#device-detail)), `more-info` (Home Assistant's dialog) or `none`; the mini card's compact line opens more-info with `details` |
 | `popup_card` | map | | Both (YAML only): a Lovelace card shown in the detail popup instead of the built-in detail, `$entity` and `$name` replaced by the device's — see [Device detail](#device-detail) |
@@ -148,7 +151,7 @@ type: custom:energy-ranking-mini-card
 | `cost_basis` | string | `consumption` | Both: the total cost — `consumption`, the home's consumption at the grid price (the devices with their own price at theirs), or `grid`, what the grid import costs (the bill; no cost on the *Other* line then) |
 | `device_prices` | map | | Both (YAML only): a price of their own for some devices — energy sensor → price per kWh or price entity; a downstream device takes its upstream device's price, the others keep the main one |
 | `currency` | string | Home Assistant's | Both: the currency of the costs (`EUR`, `USD`…) |
-| `show_tabs` | boolean | `true` | Both: the Day / Week / Month / Year tabs |
+| `show_tabs` | boolean | `true` | Both: the Now / Day / Week / Month / Year tabs (Now only when a device has a power sensor) |
 | `show_other` | boolean | `true` | Both: the *Other and unmeasured* line |
 | `show_cost` | boolean | `true` | Both: the costs |
 | `hide_upstream` | boolean | `false` | Both: leave out the upstream devices (a UPS…) and rank what they power on their own, like the Energy dashboard's `hide_compound_stats`; without it, what they power hangs under them |
@@ -157,6 +160,26 @@ type: custom:energy-ranking-mini-card
 | `animations` | boolean | `true` | Both: the bars and the bolt |
 | `zoom` | boolean | `true` | Mini card: the zoom button |
 | `language` | string | Home Assistant's | Advanced: one of the [languages](#translations) |
+
+### Now tab
+
+The **Now** tab ranks the devices by the power they draw at the moment, like the Energy dashboard's *Now* view. It appears before Day when at least one device has a power sensor: the one set for the device in the Energy dashboard (Settings → Dashboards → Energy → the device → *Power*), or `power` on its line of `entities`. Values update live with the sensors (W under 1 kW, then kW); the devices hang under their upstream device as on the other tabs, the detail popup opens on a tap (with today's chart), and there is no cost or trend. The total is the devices' sum, or `total_power_entity` — then the part they do not draw shows as *Other*.
+
+```yaml
+type: custom:energy-ranking-card
+period: now
+total_power_entity: sensor.home_power
+```
+
+### Rolling periods
+
+`period_mode: rolling` turns the Week, Month and Year tabs into **7 days**, **30 days** and **365 days**: the last days up to now, today included from midnight, against the same number of days before (the 7 days before for the week). Their charts show a bar per day, or twelve bars of about a month for the 365 days. The Day tab stays today against yesterday.
+
+```yaml
+type: custom:energy-ranking-card
+period: month
+period_mode: rolling
+```
 
 ### Upstream devices
 
@@ -197,6 +220,12 @@ popup_cards:
 | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-day.png" alt="Today" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-week.png" alt="This week" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-month.png" alt="This month" width="400"> |
 | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-day-dark.png" alt="Today, dark" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-week-dark.png" alt="This week, dark" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-month-dark.png" alt="This month, dark" width="400"> |
 
+**Now tab**: the power each device draws at the moment.
+
+| Light | Dark |
+|---|---|
+| <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-now.png" alt="Now" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-now-dark.png" alt="Now, dark" width="400"> |
+
 | Nothing measured | Narrow | Classic header |
 |---|---|---|
 | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-none.png" alt="Nothing measured" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-narrow.png" alt="Narrow" width="300"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-classic.png" alt="Classic header" width="400"> |
@@ -225,7 +254,7 @@ popup_cards:
 
 - **Sources**: by default the Energy dashboard's settings (`energy/get_prefs`): its individual devices, its grid import and its price; `entities`, `total_entity`, `price` and `price_entity` replace them
 - **Statistics**: Home Assistant's long-term statistics (`recorder/statistics_during_period`), hourly, in kWh, from the start of the previous period to now — asked for once the card is on screen, again every 5 minutes and at once for another tab
-- **Periods**: today from midnight, this week from its first day (Home Assistant's first weekday setting, Monday otherwise), this month from the 1st, this year from 1 January; days start at midnight in Home Assistant's time zone (the browser's if your profile asks for it), as on the Energy dashboard. The year is read from daily statistics, except today and the same day last year, read hour by hour so that both years stop at the same time of day; its whole days are priced at each day's mean price (a price entity's statistics), not hour by hour. The trend compares with the same stretch of the period before (yesterday up to the same hour, and so on), cut at the previous month's end
+- **Periods**: today from midnight, this week from its first day (Home Assistant's first weekday setting, Monday otherwise), this month from the 1st, this year from 1 January — or, with `period_mode: rolling`, the last 7, 30 and 365 days from midnight; days start at midnight in Home Assistant's time zone (the browser's if your profile asks for it), as on the Energy dashboard. The year is read from daily statistics, except today and the same day last year, read hour by hour so that both years stop at the same time of day; its whole days are priced at each day's mean price (a price entity's statistics), not hour by hour. The trend compares with the same stretch of the period before (yesterday up to the same hour, and so on), cut at the previous month's end
 - **Trend**: more than 5 % up is *up*, more than 5 % down is *down*, in between *stable*; a device with nothing before is *new*
 - **Cost**: each hour's kWh at that hour's price — the mean of the price entity's statistics, else the last one known, else its state or the fixed price; a price in €/MWh is divided by 1000, in cents by 100. A device listed in `device_prices` (or hanging under one) is priced at its own price; an upstream device counts each downstream device at the downstream device's price, so its *Rest of…* line keeps the upstream price, and the total cost counts them at theirs. The total cost values the home's consumption at the grid price, self-consumed solar included; `cost_basis: grid` shows what the grid import costs instead
 - **Total and subtitle**: the period, the home's consumption and its cost. The consumption is counted as on the Energy dashboard — grid import, plus solar production and battery discharge, minus grid export and battery charge, hour by hour — or read from `total_entity`; never less than the devices that no other listed device counts (the total when there is no grid meter)
