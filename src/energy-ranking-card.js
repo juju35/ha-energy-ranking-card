@@ -106,6 +106,7 @@ class EnergyRankingCard extends RcCard {
     show_subtitle: true,
     animations: true,
     period: "day",
+    period_mode: "calendar",
     max_items: 5,
     show_tabs: true,
     show_other: true,
@@ -179,10 +180,36 @@ class EnergyRankingCard extends RcCard {
     return this._visible || typeof IntersectionObserver !== "function";
   }
 
+  // `period_mode: rolling` (#16): the last 7, 30 and 365 days instead of this week, month and year.
+  _rolling() {
+    return this._config.period_mode === "rolling";
+  }
+
+  // The range of period `p` up to `now` (erRange), in the card's period mode.
+  _range(p, now) {
+    const h = this._hass;
+    return erRange(p, now, erFirstDay(h), erTz(h), this._rolling());
+  }
+
+  // A string of period `p` (`base`: p, sub, vs, was, chart, prev): the period's own, or with rolling periods the
+  // "{d} days" one (`chart_days_y` for the year's chart, month by month).
+  _tp(base, p, vars = {}) {
+    const days = this._rolling() ? ER_ROLLING_DAYS[p] : 0;
+    if (!days) return this._t(`${base}_${p}`, vars);
+    return this._t(base === "chart" && p === "year" ? "chart_days_y" : `${base}_days`, { ...vars, d: days });
+  }
+
   // The period shown: the tab picked, else the config's.
   _period() {
     const p = this._tab || this._config.period;
-    return ER_PERIODS.includes(p) ? p : "day";
+    return p === ER_NOW || ER_PERIODS.includes(p) ? p : "day";
+  }
+
+  // The tabs: Now first when a device has a power sensor (#15, or `period: now`), then the periods.
+  _periods() {
+    const src = this._data?.src;
+    const now = src?.devices.some((d) => d.power) || this._config.period === ER_NOW;
+    return now ? [ER_NOW, ...ER_PERIODS] : ER_PERIODS;
   }
 
   // The devices, the grid import, the home's consumption (`plus` − `minus`), the price and the devices' own prices
@@ -190,7 +217,9 @@ class EnergyRankingCard extends RcCard {
   _sources(prefs) {
     const c = this._config;
     const listed = (c.entities || [])
-      .map((e) => (typeof e === "string" ? { stat: e, name: "", parent: null } : { stat: e?.entity, name: e?.name || "", parent: e?.included_in || null }))
+      .map((e) =>
+        typeof e === "string" ? { stat: e, name: "", parent: null, power: null } : { stat: e?.entity, name: e?.name || "", parent: e?.included_in || null, power: e?.power || null },
+      )
       .filter((e) => e.stat);
     const from = erFromPrefs(prefs);
     const devices = listed.length ? listed : from.devices;
@@ -216,12 +245,16 @@ class EnergyRankingCard extends RcCard {
     try {
       if (!this._config.entities?.length && !this._prefs) this._prefs = await Promise.resolve(h.callWS({ type: "energy/get_prefs" })).catch(() => ({}));
       const src = this._sources(this._prefs);
-      const range = erRange(period, Date.now(), erFirstDay(h), erTz(h));
+      const range = this._range(period, Date.now());
       const prices = [src.price, ...Object.values(src.own)].map((p) => p?.entity).filter(Boolean);
       const ids = [...new Set([...src.devices.map((d) => d.stat), ...src.plus, ...src.minus, ...prices])];
       const ask = (from, to, step) => this._ask(ids, from, to, step);
       let stats = {};
-      if (src.devices.length && period === "year") {
+      if (period === ER_NOW) {
+        // The Now tab reads the power sensors' states: no statistics to ask for. Still after the render that asked
+        // (_collect), not inside it, so that the render of the data is the last one.
+        await null;
+      } else if (src.devices.length && period === "year") {
         // Day by day, but today and the same day last year hour by hour: both years stop at the same time of day.
         const [daily, last, today] = (await Promise.all([ask(range.prev, range.end, erStep(period)), ask(range.prevDay[0], range.prevEnd, "hour"), ask(range.today, range.end, "hour")])).map(erNorm);
         stats = Object.fromEntries(ids.map((id) => [id, erYearRows(daily[id], [...(last[id] || []), ...(today[id] || [])], range)]));
@@ -263,7 +296,7 @@ class EnergyRankingCard extends RcCard {
   // What the statistics depend on: a change of period or of sources asks for them again.
   _key() {
     const c = this._config;
-    return JSON.stringify([this._period(), c.entities, c.total_entity, c.price, c.price_entity, c.device_prices]);
+    return JSON.stringify([this._period(), c.period_mode, c.entities, c.total_entity, c.total_power_entity, c.price, c.price_entity, c.device_prices]);
   }
 
   _fmt(n, digits) {
@@ -302,6 +335,7 @@ class EnergyRankingCard extends RcCard {
     if (!d || d.period !== period) return { ...base, state: "loading" };
     const { range, src, stats } = d;
     if (!src.devices.length) return { ...base, state: "nosource" };
+    if (period === ER_NOW) return this._collectNow(base, src);
     const pricingOf = (p) => this._pricing(p, stats);
     const pricing = pricingOf(src.price);
     const fixed = pricing.fixed;
@@ -325,36 +359,12 @@ class EnergyRankingCard extends RcCard {
     };
     // What the detail popup needs to read its device's other periods the same way (#12).
     this._ctx = { parentOf, kidsOf, tariffOf };
-    const all = src.devices.map((dev) => {
-      const name = erName(h, dev.stat, dev.name);
-      const kind = erKind(`${name} ${dev.stat}`);
-      const icon = h.states?.[dev.stat]?.attributes?.icon || h.entities?.[dev.stat]?.icon || kind.icon;
-      return { id: dev.stat, name, icon, color: kind.color, ...measureRows(stats[dev.stat] || [], pricingFor(dev.stat)) };
-    });
+    const all = src.devices.map((dev) => ({ ...this._device(dev), ...measureRows(stats[dev.stat] || [], pricingFor(dev.stat)) }));
     // An upstream device's cost counts each downstream device at the downstream device's own price (erSettled).
     if (show) for (const i of all) i.cost = erSettled(i.id, stats, range.start, range.end, kidsOf, pricingFor);
     const hide = c.hide_upstream === true;
-    const ranked = all
-      .filter((i) => i.kwh > 0 && !(hide && upstream.has(i.id)))
-      .sort((a, b) => b.kwh - a.kwh || a.name.localeCompare(b.name));
-    // Shown, a downstream device hangs under its upstream one instead of ranking on its own; the upstream row closes its
-    // group with the part none of them measures. max_items counts the rows of the ranking, not what hangs under them.
-    const nest = (list) => {
-      const shown = new Set(list.map((i) => i.id));
-      const kids = (parent) => {
-        // Under its closest shown ancestor: an intermediate device with nothing used this period does not hide it
-        const own = list.filter((i) => erShownAncestor(i.id, shown, parentOf) === parent.id).map((i) => ({ ...i, children: kids(i) }));
-        if (!own.length) return own;
-        const restKwh = parent.kwh - own.reduce((s, i) => s + i.kwh, 0);
-        if (restKwh > 0.005) {
-          const restCost = parent.cost != null && own.every((i) => i.cost != null) ? Math.max(0, parent.cost - own.reduce((s, i) => s + i.cost, 0)) : null;
-          own.push({ rest: true, name: parent.name, kwh: restKwh, cost: restCost });
-        }
-        return own;
-      };
-      return list.filter((i) => !erHasAncestor(i.id, shown, parentOf)).map((i) => ({ ...i, children: kids(i) }));
-    };
-    const rows = hide ? ranked : nest(ranked);
+    const ranked = this._ranked(all, upstream, null);
+    const rows = this._ranked(all, upstream, parentOf);
     // Each row's rank in the period before, for its detail popup: by the kWh of the same stretch, none without any,
     // among every device that would have been a row then — those with nothing used this period too (a dryer run
     // yesterday only), but not one inside another device counted already.
@@ -411,6 +421,63 @@ class EnergyRankingCard extends RcCard {
     };
   }
 
+  // The Now tab (#15): each device's power at the moment from its power sensor (in `kwh`, read in watts there), the
+  // same tree under the upstream devices, the total from `total_power_entity` (with Other then), else the devices'
+  // sum. No cost and no trend: it is the moment, not a period.
+  _collectNow(base, src) {
+    const c = this._config;
+    const h = this._hass;
+    const powered = src.devices.filter((d) => d.power);
+    if (!powered.length) return { ...base, state: "nopower" };
+    const { parentOf, upstream } = erNesting(src.devices);
+    const kidsOf = erKidsOf(parentOf);
+    this._ctx = { parentOf, kidsOf, tariffOf: (id) => erTariff(id, parentOf, src.own, src.price) };
+    const none = { dir: "none", pct: 0 };
+    const all = powered.map((dev) => ({ ...this._device(dev), power: dev.power, kwh: Math.max(0, erWatts(h.states?.[dev.power]) || 0), cost: null, trend: none }));
+    const rows = this._ranked(all, upstream, parentOf);
+    const items = rows.slice(0, Math.max(1, Math.round(Number(c.max_items) || 5)));
+    const sum = (list) => list.reduce((s, i) => s + (i.kwh || 0), 0);
+    const powers = new Set(all.map((i) => i.id));
+    const devs = sum(all.filter((i) => !erHasAncestor(i.id, powers, parentOf)));
+    const measured = c.total_power_entity ? erWatts(h.states?.[c.total_power_entity]) : null;
+    const total = Math.max(devs, measured || 0);
+    const shownIds = new Set(items.map((i) => i.id));
+    const covered = sum(items.filter((i) => !erHasAncestor(i.id, shownIds, parentOf)));
+    const other = measured != null && c.show_other !== false && total - covered > 0.5 ? { kwh: total - covered, cost: null } : null;
+    return { ...base, state: items.length ? "ok" : "none", items, other, total: { kwh: total, cost: null }, trend: none, variable: false, price: undefined };
+  }
+
+  // A device of the sources as the ranking shows it: its entity, name, icon and colour.
+  _device(dev) {
+    const h = this._hass;
+    const name = erName(h, dev.stat, dev.name);
+    const kind = erKind(`${name} ${dev.stat}`);
+    const icon = h.states?.[dev.stat]?.attributes?.icon || h.entities?.[dev.stat]?.icon || kind.icon;
+    return { id: dev.stat, name, icon, color: kind.color };
+  }
+
+  // The devices with something used (or drawn), largest first, the upstream ones left out with `hide_upstream`. With
+  // `parentOf` (and without `hide_upstream`) as rows: a downstream device hangs under its upstream one instead of
+  // ranking on its own, the upstream row closing its group with the part none of them measures (erNest). max_items
+  // counts the rows of the ranking, not what hangs under them.
+  _ranked(all, upstream, parentOf) {
+    const hide = this._config.hide_upstream === true;
+    const ranked = all.filter((i) => i.kwh > 0 && !(hide && upstream.has(i.id))).sort((a, b) => b.kwh - a.kwh || a.name.localeCompare(b.name));
+    return parentOf && !hide ? erNest(ranked, parentOf) : ranked;
+  }
+
+  // A value of the ranking: kWh over a period, watts on the Now tab.
+  _amount(v) {
+    return this._period() === ER_NOW ? this._watts(v) : this._kwh(v);
+  }
+
+  // Watts: W under 1 kW (one decimal under 10 W), else kW with two decimals under 10, one under 100.
+  _watts(v) {
+    if (v < 1000) return `${this._fmt(v, v < 10 ? 1 : 0)} W`;
+    const kw = v / 1000;
+    return `${this._fmt(kw, kw < 10 ? 2 : kw < 100 ? 1 : 0)} kW`;
+  }
+
   _night() {
     const theme = this._config.illustration_theme;
     if (theme === "night" || theme === "day") return theme === "night";
@@ -440,15 +507,16 @@ class EnergyRankingCard extends RcCard {
   _status(m) {
     if (m.state === "loading") return this._t("loading");
     if (m.state !== "ok") return this._t("st_none");
+    if (m.period === ER_NOW) return this._t("st_live");
     if (m.trend.dir === "new") return this._t("st_new");
-    return `${this._pct(m.trend.pct)} ${this._t(`vs_${m.period}`)}`;
+    return `${this._pct(m.trend.pct)} ${this._tp("vs", m.period)}`;
   }
 
   // "Today · 14.2 kWh · €2.77".
   _sub(m) {
     if (this._config.show_subtitle === false) return "";
-    const parts = [this._t(`sub_${m.period}`)];
-    if (m.state === "ok") parts.push(this._kwh(m.total.kwh));
+    const parts = [this._tp("sub", m.period)];
+    if (m.state === "ok") parts.push(this._amount(m.total.kwh));
     if (m.state === "ok" && m.total.cost != null) parts.push(this._money(m.total.cost));
     return `<div class="subt">${rcEsc(parts.join(" · "))}</div>`;
   }
@@ -496,7 +564,7 @@ class EnergyRankingCard extends RcCard {
     const tabs =
       c.show_tabs === false
         ? ""
-        : ER_PERIODS.map((p) => `<button class="tab${p === m.period ? " on" : ""}" data-p="${p}" aria-pressed="${p === m.period}">${rcEsc(this._t(`p_${p}`))}</button>`).join("");
+        : this._periods().map((p) => `<button class="tab${p === m.period ? " on" : ""}" data-p="${p}" aria-pressed="${p === m.period}">${rcEsc(this._tp("p", p))}</button>`).join("");
     if (!tabs && !price) return "";
     return `<div class="tabs">${tabs}${price ? `<span class="price">${rcEsc(price)}</span>` : ""}</div>`;
   }
@@ -506,13 +574,13 @@ class EnergyRankingCard extends RcCard {
     const width = max > 0 ? Math.max(2, Math.round((i.kwh / max) * 100)) : 0;
     const dir = i.trend.dir;
     const arrow = dir === "up" ? "mdi:arrow-up" : dir === "down" ? "mdi:arrow-down" : dir === "flat" ? "mdi:equal" : "";
-    const tip = dir === "up" || dir === "down" || dir === "flat" ? `${this._pct(i.trend.pct)} ${this._t(`vs_${this._period()}`)}` : "";
+    const tip = dir === "up" || dir === "down" || dir === "flat" ? `${this._pct(i.trend.pct)} ${this._tp("vs", this._period())}` : "";
     const cost = i.cost != null ? this._money(i.cost) : "";
     return `<button class="row${rank === 1 ? " first" : ""}" data-id="${rcEsc(i.id)}" style="--t:${i.color}" title="${rcEsc([i.name, tip].filter(Boolean).join(" · "))}">
       <span class="rk">${rank}</span>
       <span class="ri"><ha-icon icon="${rcEsc(i.icon)}"></ha-icon></span>
       <span class="rt"><span class="rn">${rcEsc(i.name)}</span><span class="bar"><span style="width:${width}%"></span></span></span>
-      <span class="rv"><span class="rkwh">${rcEsc(this._kwh(i.kwh))}</span><span class="rc">${rcEsc(cost)}${arrow ? `<ha-icon class="tr tr-${dir}" icon="${arrow}"></ha-icon>` : ""}</span></span>
+      <span class="rv"><span class="rkwh">${rcEsc(this._amount(i.kwh))}</span><span class="rc">${rcEsc(cost)}${arrow ? `<ha-icon class="tr tr-${dir}" icon="${arrow}"></ha-icon>` : ""}</span></span>
     </button>`;
   }
 
@@ -522,7 +590,7 @@ class EnergyRankingCard extends RcCard {
     const rows = parent.children.map((k) => {
       const width = parent.kwh > 0 ? Math.max(2, Math.round((k.kwh / parent.kwh) * 100)) : 0;
       const cost = k.cost != null ? this._money(k.cost) : "";
-      const value = `<span class="rv"><span class="rkwh">${rcEsc(this._kwh(k.kwh))}</span><span class="rc">${rcEsc(cost)}</span></span>`;
+      const value = `<span class="rv"><span class="rkwh">${rcEsc(this._amount(k.kwh))}</span><span class="rc">${rcEsc(cost)}</span></span>`;
       // The rest opens its own detail (the upstream device minus what hangs under it); no more-info: it has no entity.
       const label = `<span class="rn">${rcEsc(this._t("kid_rest", { name: k.name }))}</span>${value}`;
       if (k.rest) return this._tap() === "details" ? `<button class="kid rest" data-rest="${rcEsc(parent.id)}">${label}</button>` : `<div class="kid rest">${label}</div>`;
@@ -536,14 +604,15 @@ class EnergyRankingCard extends RcCard {
       <span class="rk"></span>
       <span class="ri"><ha-icon icon="mdi:dots-horizontal"></ha-icon></span>
       <span class="rt"><span class="rn">${rcEsc(this._t("other"))}</span></span>
-      <span class="rv"><span class="rkwh">${rcEsc(this._kwh(o.kwh))}</span><span class="rc">${rcEsc(o.cost != null ? this._money(o.cost) : "")}</span></span>
+      <span class="rv"><span class="rkwh">${rcEsc(this._amount(o.kwh))}</span><span class="rc">${rcEsc(o.cost != null ? this._money(o.cost) : "")}</span></span>
     </div>`;
   }
 
   _body(m) {
     if (m.state === "loading") return `<div class="box none">${rcEsc(this._t("loading"))}</div>`;
     if (m.state === "nosource") return `<div class="box none">${rcEsc(this._t("no_source"))}</div>`;
-    if (m.state === "none") return `<div class="box none">${rcEsc(this._t("nothing"))}</div>`;
+    if (m.state === "nopower") return `<div class="box none">${rcEsc(this._t("no_power"))}</div>`;
+    if (m.state === "none") return `<div class="box none">${rcEsc(this._t(m.period === ER_NOW ? "nothing_now" : "nothing"))}</div>`;
     const max = m.items[0]?.kwh || 0;
     return `<div class="list">${m.items.map((i, n) => this._row(i, n + 1, max) + this._kids(i)).join("")}${m.other ? this._otherRow(m.other) : ""}</div>`;
   }
@@ -691,11 +760,11 @@ class EnergyRankingCard extends RcCard {
     const prices = [...new Set((t.rest ? [root] : tree).map((id) => ctx.tariffOf(id)?.entity).filter(Boolean))];
     const ids = [...new Set([...tree, ...prices])];
     const now = Date.now();
-    const at = (p) => erRange(p, now, erFirstDay(h), erTz(h));
+    const at = (p) => this._range(p, now);
     const ranges = { day: at("day"), week: at("week"), month: at("month") };
     if (this._period() === "year") ranges.year = at("year");
     const from = Math.min(ranges.day.prev, ranges.week.prev, ranges.month.prev);
-    const asks = [this._ask(ids, from, now, "hour"), ranges.year ? this._ask(ids, ranges.year.prev, now, "month") : {}];
+    const asks = [this._ask(ids, from, now, "hour"), ranges.year ? this._ask(ids, ranges.year.prev, now, this._rolling() ? "day" : "month") : {}];
     const ask = (this._popAsk = (this._popAsk || 0) + 1);
     const [hourly, monthly] = (await Promise.all(asks)).map(erNorm);
     // Dropped once the popup closed or moved on, or when a later request (a refresh) was sent; the data shown until then.
@@ -858,7 +927,7 @@ class EnergyRankingCard extends RcCard {
   _popParts(m, t) {
     const { item, rank } = t;
     const share = m.total?.kwh > 0 ? item.kwh / m.total.kwh : 0;
-    const sub = [rank ? `#${rank}` : "", this._t("share_of", { p: this._pct(share, false) }), this._t(`sub_${m.period}`)].filter(Boolean).join(" · ");
+    const sub = [rank ? `#${rank}` : "", this._t("share_of", { p: this._pct(share, false) }), this._tp("sub", m.period)].filter(Boolean).join(" · ");
     const icon = (name) => `<ha-icon icon="${name}"></ha-icon>`;
     const head = `<span class="ri" style="--t:${item.color}">${icon(rcEsc(item.icon))}</span>
       <div class="tt"><div class="title">${rcEsc(item.name)}</div><div class="subt">${rcEsc(sub)}</div></div>
@@ -900,11 +969,11 @@ class EnergyRankingCard extends RcCard {
     const dir = item.trend?.dir;
     const chips = [
       dir === "up" || dir === "down" || dir === "flat"
-        ? chip(ER_COLORS[dir], dir === "up" ? "mdi:arrow-up" : dir === "down" ? "mdi:arrow-down" : "mdi:equal", `${this._pct(item.trend.pct)} ${this._t(`vs_${period}`)}`)
+        ? chip(ER_COLORS[dir], dir === "up" ? "mdi:arrow-up" : dir === "down" ? "mdi:arrow-down" : "mdi:equal", `${this._pct(item.trend.pct)} ${this._tp("vs", period)}`)
         : dir === "new"
           ? chip(ER_COLORS.flat, "mdi:new-box", this._t("st_new"))
           : "",
-      rank && item.prevRank ? chip(ER_COLORS.flat, "mdi:podium", this._t(`was_${period}`, { n: item.prevRank })) : "",
+      rank && item.prevRank ? chip(ER_COLORS.flat, "mdi:podium", this._tp("was", period, { n: item.prevRank })) : "",
       parent && !t.rest ? chip(ER_COLORS.none, "mdi:file-tree", this._t("inside", { name: parent.name })) : "",
     ].join("");
     const tiles = ["day", "week", "month"]
@@ -912,16 +981,18 @@ class EnergyRankingCard extends RcCard {
         // The current period of a rest from its hour-by-hour statistics once loaded, as its chart and other tiles are.
         const v = p === period && !(t.rest && d) ? item : this._popPeriod(p, true);
         const s = v?.cost != null ? `<div class="s">${rcEsc(this._money(v.cost))}</div>` : "";
-        return `<div class="ptile${p === period ? " on" : ""}"><div class="k">${rcEsc(this._t(`sub_${p}`))}</div><div class="v">${v ? rcEsc(this._kwh(v.kwh)) : "…"}</div>${s}</div>`;
+        return `<div class="ptile${p === period ? " on" : ""}"><div class="k">${rcEsc(this._tp("sub", p))}</div><div class="v">${v ? rcEsc(this._kwh(v.kwh)) : "…"}</div>${s}</div>`;
       })
       .join("");
-    const cur = this._popPeriod(period, false);
-    const series = cur && erSeries(period, cur.rows, cur.range, erTz(h));
-    const chart = series ? `${erChart(series)}<div class="ax">${this._axis(period, series.edges)}</div>` : `<div class="cl">${rcEsc(this._t("loading"))}</div>`;
+    // On the Now tab, the chart of today (#15).
+    const span = period === ER_NOW ? "day" : period;
+    const cur = this._popPeriod(span, false);
+    const series = cur && erSeries(span, cur.rows, cur.range, erTz(h));
+    const chart = series ? `${erChart(series)}<div class="ax">${this._axis(span, series.edges)}</div>` : `<div class="cl">${rcEsc(this._t("loading"))}</div>`;
     const total = m.total?.kwh || 0;
     const html = `${chips ? `<div class="chips">${chips}</div>` : ""}<div class="ptiles">${tiles}</div>
-      <div class="chart"><div class="ch"><span>${rcEsc(this._t(`chart_${period}`))}</span><span class="pv">${rcEsc(this._t(`prev_${period}`))}</span></div>${chart}</div>
-      <div class="share"><div class="sl"><span>${rcEsc(this._t("share_home"))}</span><span>${rcEsc(`${this._pct(share, false)} · ${this._kwh(total)}`)}</span></div><div class="sb"><span style="width:${Math.min(100, Math.max(0, Math.round(share * 100)))}%"></span></div></div>`;
+      <div class="chart"><div class="ch"><span>${rcEsc(this._tp("chart", span))}</span><span class="pv">${rcEsc(this._tp("prev", span))}</span></div>${chart}</div>
+      <div class="share"><div class="sl"><span>${rcEsc(this._t("share_home"))}</span><span>${rcEsc(`${this._pct(share, false)} · ${this._amount(total)}`)}</span></div><div class="sb"><span style="width:${Math.min(100, Math.max(0, Math.round(share * 100)))}%"></span></div></div>`;
     this._detail = { key, html };
     return html;
   }
@@ -1147,9 +1218,14 @@ class EnergyRankingCard extends RcCard {
 const erSchema = (booleans) => (lang) => [
   { name: "title", selector: { text: {} } },
   { name: "navigation_path", selector: { navigation: {} } },
-  { name: "period", selector: { select: { mode: "dropdown", options: ER_PERIODS.map((value) => ({ value, label: rcT(ER_I18N, lang, `p_${value}`) })) } } },
+  { name: "period", selector: { select: { mode: "dropdown", options: [ER_NOW, ...ER_PERIODS].map((value) => ({ value, label: rcT(ER_I18N, lang, `p_${value}`) })) } } },
+  {
+    name: "period_mode",
+    selector: { select: { mode: "dropdown", options: ["calendar", "rolling"].map((value) => ({ value, label: rcT(ER_I18N, lang, `ed_period_${value}`) })) } },
+  },
   { name: "entities", selector: { entity: { domain: "sensor", device_class: "energy", multiple: true } } },
   { name: "total_entity", selector: { entity: { domain: "sensor", device_class: "energy" } } },
+  { name: "total_power_entity", selector: { entity: { domain: "sensor", device_class: "power" } } },
   { name: "max_items", selector: { number: { min: 1, max: 20, step: 1, mode: "box" } } },
   { name: "tap_action", selector: { select: { mode: "dropdown", options: ER_TAPS.map((value) => ({ value, label: rcT(ER_I18N, lang, `ed_tap_${value.replace("-", "_")}`) })) } } },
   { name: "price", selector: { number: { min: 0, max: 10, step: 0.0001, mode: "box" } } },
@@ -1167,7 +1243,7 @@ const erSchema = (booleans) => (lang) => [
   ...rcAdvanced(ER_I18N, lang, "language"),
 ];
 
-const ER_HELPERS = ["title", "entities", "total_entity", "max_items", "price", "price_entity", "currency", "zoom", "language"];
+const ER_HELPERS = ["title", "entities", "total_entity", "total_power_entity", "max_items", "price", "price_entity", "currency", "zoom", "language"];
 const ER_BOOLEANS = ["show_title", "show_subtitle", "show_tabs", "show_other", "show_cost", "hide_upstream", "illustration", "animations"];
 
 const EnergyRankingCardEditor = rcEditor({ card: EnergyRankingCard, helpers: ER_HELPERS, schema: erSchema(ER_BOOLEANS) });
@@ -1191,8 +1267,8 @@ class EnergyRankingMiniCard extends rcMini(EnergyRankingCard, "energy-ranking-mi
     const top = m.items[0];
     const text =
       m.state !== "ok"
-        ? this._t(m.state === "loading" ? "loading" : m.state === "nosource" ? "no_source" : "nothing")
-        : [this._t("leads", { name: top.name }), this._t("of_total", { v: this._kwh(top.kwh), t: this._kwh(m.total.kwh) }), m.total.cost != null ? this._money(m.total.cost) : ""]
+        ? this._t(m.state === "loading" ? "loading" : m.state === "nosource" ? "no_source" : m.state === "nopower" ? "no_power" : m.period === ER_NOW ? "nothing_now" : "nothing")
+        : [this._t("leads", { name: top.name }), this._t("of_total", { v: this._amount(top.kwh), t: this._amount(m.total.kwh) }), m.total.cost != null ? this._money(m.total.cost) : ""]
             .filter(Boolean)
             .join(" · ");
     const line = `<button class="subt evt"${top ? ` data-id="${rcEsc(top.id)}"` : ""} title="${rcEsc(text)}">${rcEsc(text)}</button>`;

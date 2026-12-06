@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 - 2026-12-06
+
+### Features
+- New Now tab (#15): the power each device draws at the moment, from the power sensors of the Energy dashboard's devices (`stat_rate`) or `power` on a line of `entities`, ranked and grouped under their upstream devices like the other tabs, updated live, with the detail popup on a tap (today's chart); shown before Day when a device has a power sensor, `period: now` to open on it. New `total_power_entity` option: the home's power, the part the devices do not draw then shows as Other.
+- New `period_mode` option (#16): `rolling` turns Week, Month and Year into the last 7, 30 and 365 days (today included, against as many days before; a bar per day, or twelve bars of about a month for the 365 days); `calendar` (the default) keeps this week, this month and this year.
+
 ## 1.4.0 - 2026-12-05
 
 ### Features

@@ -6,6 +6,13 @@
 // The periods of the tabs, in their order.
 export const ER_PERIODS = ["day", "week", "month", "year"];
 
+// The Now tab (#15): the power each device draws at the moment (its power sensor, `stat_rate` in the Energy
+// dashboard or `power` in `entities`), shown before the periods when at least one device has one.
+export const ER_NOW = "now";
+
+// The days of the week, the month and the year with `period_mode: rolling` (#16).
+export const ER_ROLLING_DAYS = { week: 7, month: 30, year: 365 };
+
 // The recorder statistics each period is summed from: hourly, except the year, read day by day (two years of hourly
 // rows for every device would be a heavy request).
 export const erStep = (period) => (period === "year" ? "day" : "hour");
@@ -68,12 +75,18 @@ export const erDayStart = (y, m, d, tz) => {
 // Days start at midnight in `tz` (Home Assistant's time zone, erTz), else the browser's. The year, read from daily
 // statistics, also gives `today` (midnight of today) and `prevDay` ([start, end) of the day `prevEnd` falls in): those
 // two days are read hour by hour, so that both years stop at the same time of day.
-export const erRange = (period, now, firstDay = 1, tz = undefined) => {
+// `rolling` (`period_mode: rolling`, #16): the week, the month and the year become the last 7, 30 and 365 days
+// (today included, from midnight), against the same number of days before; the range then carries `rolling`, its days.
+export const erRange = (period, now, firstDay = 1, tz = undefined, rolling = false) => {
   const w = erWall(now, tz);
   const at = (y, m, d) => erDayStart(y, m, d, tz);
   let start;
   let prev;
-  if (period === "year") {
+  const days = rolling ? ER_ROLLING_DAYS[period] : 0;
+  if (days) {
+    start = at(w.y, w.m, w.d - (days - 1));
+    prev = at(w.y, w.m, w.d - (2 * days - 1));
+  } else if (period === "year") {
     start = at(w.y, 0, 1);
     prev = at(w.y - 1, 0, 1);
   } else if (period === "month") {
@@ -88,6 +101,7 @@ export const erRange = (period, now, firstDay = 1, tz = undefined) => {
     prev = at(w.y, w.m, w.d - 1);
   }
   const range = { start, end: now, prev, prevEnd: Math.min(start, prev + (now - start)) };
+  if (days) range.rolling = days;
   if (period !== "year") return range;
   const p = erWall(range.prevEnd, tz);
   return { ...range, today: at(w.y, w.m, w.d), prevDay: [at(p.y, p.m, p.d), at(p.y, p.m, p.d + 1)] };
@@ -108,7 +122,7 @@ export const erFromPrefs = (prefs) => {
   const devices = (prefs?.device_consumption || [])
     .filter((d) => d?.stat_consumption)
     // `included_in_stat`: the upstream device whose meter already counts this one (a UPS and what it powers).
-    .map((d) => ({ stat: d.stat_consumption, name: d.name || "", parent: d.included_in_stat || null }));
+    .map((d) => ({ stat: d.stat_consumption, name: d.name || "", parent: d.included_in_stat || null, power: d.stat_rate || null }));
   const grid = [];
   const plus = [];
   const minus = [];
@@ -235,6 +249,33 @@ export const erShownAncestor = (stat, among, parentOf) => {
   return null;
 };
 
+// The watts of a power sensor's state (W, kW or MW), null when it has no number.
+export const erWatts = (state) => {
+  const v = Number(state?.state);
+  if (!Number.isFinite(v)) return null;
+  const unit = String(state?.attributes?.unit_of_measurement || "W");
+  return v * ({ kW: 1e3, MW: 1e6, GW: 1e9 }[unit] || 1);
+};
+
+// The ranked devices as rows (`list`, by kWh — or by watts on the Now tab): a downstream device hangs under its closest
+// shown upstream one instead of ranking on its own, and the upstream row closes its group with the part none of them
+// measures (`rest`).
+export const erNest = (list, parentOf) => {
+  const shown = new Set(list.map((i) => i.id));
+  const kids = (parent) => {
+    // Under its closest shown ancestor: an intermediate device with nothing used this period does not hide it
+    const own = list.filter((i) => erShownAncestor(i.id, shown, parentOf) === parent.id).map((i) => ({ ...i, children: kids(i) }));
+    if (!own.length) return own;
+    const restKwh = parent.kwh - own.reduce((s, i) => s + i.kwh, 0);
+    if (restKwh > 0.005) {
+      const restCost = parent.cost != null && own.every((i) => i.cost != null) ? Math.max(0, parent.cost - own.reduce((s, i) => s + i.cost, 0)) : null;
+      own.push({ rest: true, name: parent.name, kwh: restKwh, cost: restCost });
+    }
+    return own;
+  };
+  return list.filter((i) => !erHasAncestor(i.id, shown, parentOf)).map((i) => ({ ...i, children: kids(i) }));
+};
+
 // Whether `stat` has an ancestor in `among` (a Set), following `parentOf` (loops stopped).
 export const erHasAncestor = (stat, among, parentOf) => erShownAncestor(stat, among, parentOf) !== null;
 
@@ -343,9 +384,14 @@ export const erSubst = (value, vars) => {
 };
 
 // The edges of a chart's bars from `start` (a period's first midnight in `tz`): the hours of a day, the days of a week
-// or of a month, the months of a year; one more edge than bars.
-export const erEdges = (period, start, tz) => {
+// or of a month, the months of a year; one more edge than bars. `rolling` (its days, #16): a bar per day, or twelve
+// bars of about a month for the last 365 days.
+export const erEdges = (period, start, tz, rolling = 0) => {
   const w = erWall(start, tz);
+  if (rolling) {
+    const bars = period === "year" ? 12 : rolling;
+    return Array.from({ length: bars + 1 }, (_, i) => erDayStart(w.y, w.m, w.d + Math.round((i * rolling) / bars), tz));
+  }
   if (period === "year") return Array.from({ length: 13 }, (_, i) => erDayStart(w.y, i, 1, tz));
   if (period === "month") return Array.from({ length: new Date(w.y, w.m + 1, 0).getDate() + 1 }, (_, i) => erDayStart(w.y, w.m, w.d + i, tz));
   if (period === "week") return Array.from({ length: 8 }, (_, i) => erDayStart(w.y, w.m, w.d + i, tz));
@@ -362,7 +408,7 @@ export const erBuckets = (rows, edges, upTo = Number.POSITIVE_INFINITY) =>
 // A device's chart over a period (`range`: erRange): its bars so far (`cur`, null for the bars to come), the whole
 // period before (`prev`, drawn dotted), and the bar of the moment (`now`, the last one begun).
 export const erSeries = (period, rows, range, tz) => {
-  const edges = erEdges(period, range.start, tz);
+  const edges = erEdges(period, range.start, tz, range.rolling);
   const now = edges.findIndex((t, i) => i < edges.length - 1 && range.end > t && range.end <= edges[i + 1]);
-  return { edges, cur: erBuckets(rows, edges, range.end), prev: erBuckets(rows, erEdges(period, range.prev, tz), range.start), now };
+  return { edges, cur: erBuckets(rows, edges, range.end), prev: erBuckets(rows, erEdges(period, range.prev, tz, range.rolling), range.start), now };
 };
