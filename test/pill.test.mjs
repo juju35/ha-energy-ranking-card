@@ -5,7 +5,7 @@
 // expand / collapse button is a 24 px round button 5 px from the banner's top right corner.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 let harness;
 let mock;
@@ -15,6 +15,7 @@ try {
 } catch {}
 const built = existsSync(new URL("../dist/ha-energy-ranking-card.js", import.meta.url));
 const browser = built ? await harness?.launch().catch(() => null) : null;
+after(() => browser?.close());
 
 const VARIANTS = [
   ["energy-ranking-card", false, true],
@@ -56,18 +57,24 @@ test("status pill: whole title beside it, whole label or dot alone, inside the b
                   await frames(4);
                   const r = el.shadowRoot;
                   const res = [];
+                  // Cut, even by less than a pixel: the text's whole width (a range) over its box's.
+                  const cut = (el) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    return range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.05;
+                  };
                   const head = r.querySelector(ill ? ".banner" : ".head");
                   const pill = head?.querySelector(ill ? ".bpill" : ".pill");
                   if (!pill) return ["no pill"];
                   const txt = pill.querySelector(".bpt, .pt");
                   const dotOnly = txt.getBoundingClientRect().width <= 1;
                   if (width <= 200 && !dotOnly) res.push("label shown");
-                  if (!dotOnly && (txt.scrollWidth > txt.clientWidth + 0.5 || !txt.clientWidth)) res.push("label cut");
+                  if (!dotOnly && (cut(txt) || !txt.clientWidth)) res.push("label cut");
                   const name = head.querySelector(".title");
                   const nb = name.getBoundingClientRect();
                   const pb = pill.getBoundingClientRect();
                   const onRow = Math.abs(pb.top + pb.height / 2 - (nb.top + nb.height / 2)) < 3;
-                  if (onRow && !dotOnly && name.scrollWidth > name.clientWidth + 0.5) res.push("title cut beside the pill");
+                  if (onRow && !dotOnly && cut(name)) res.push("title cut beside the pill");
                   if (!onRow && dotOnly) res.push("dot alone off the title row");
                   if (!onRow && pb.top < nb.bottom - 0.5) res.push("pill over the title");
                   const row = name.parentElement.getBoundingClientRect();
@@ -97,7 +104,57 @@ test("status pill: whole title beside it, whole label or dot alone, inside the b
       await page.close();
     }
   } finally {
-    await browser.close();
+    // The browser closes after the last test.
   }
+  assert.deepEqual(failures, []);
+});
+
+test("status pill: a title cut by less than a pixel sends it under the subtitle", { skip: !browser && "no Chromium or no build" }, async () => {
+  const page = await harness.openServedPage(browser, { theme: "light", width: 400, script: mock.pageScript() });
+  const failures = [];
+  for (const [scene, title] of [["day", "Top consumers"], ["week", "Energy use"]]) {
+    const { hass, config } = mock.setup({ scene, theme: "light", config: { animations: false, title } });
+    // The card's width a quarter of a pixel at a time: the title ends within a pixel of the room the pill leaves it
+    // at a few of them.
+    const out = await page.evaluate(
+      async ({ hass, config }) => {
+        const frames = (n) => new Promise((r) => {
+          const step = () => (n-- > 0 ? requestAnimationFrame(step) : r());
+          step();
+        });
+        const root = document.getElementById("root");
+        root.innerHTML = "";
+        const el = document.createElement("energy-ranking-mini-card");
+        el.setConfig({ type: "custom:energy-ranking-mini-card", ...config });
+        el.hass = { ...hass, themes: { darkMode: false }, callService: async () => {}, callWS: window.__ws };
+        root.appendChild(el);
+        await frames(4);
+        const bad = [];
+        const check = async (w) => {
+          root.style.width = `${w}px`;
+          await frames(3);
+          const head = el.shadowRoot.querySelector(".banner");
+          const name = head.querySelector(".title");
+          const range = document.createRange();
+          range.selectNodeContents(name);
+          const cut = range.getBoundingClientRect().width > name.getBoundingClientRect().width + 0.05;
+          // Its label shown beside the title (a narrow card shows the dot alone by its CSS).
+          const label = head.querySelector(".bpt")?.getBoundingClientRect().width > 1;
+          const beside = label && !head.hasAttribute("data-wrap") && !head.hasAttribute("data-dot");
+          if (cut && beside) bad.push(Math.round(w * 100) / 100);
+          return beside;
+        };
+        // A quarter of a pixel at a time, then a fiftieth over the pixel and a half before the pill first stays
+        // beside the title.
+        let first = null;
+        for (let w = 220; w <= 340; w += 0.25) if ((await check(w)) && first == null) first = w;
+        if (first != null) for (let w = first - 1.5; w < first; w += 0.02) await check(w);
+        return bad;
+      },
+      { hass, config },
+    );
+    if (out.length) failures.push(`${title}: title cut beside the pill at ${out.join(", ")} px`);
+  }
+  await page.close();
   assert.deepEqual(failures, []);
 });
