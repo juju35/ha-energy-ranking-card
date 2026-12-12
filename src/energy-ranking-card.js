@@ -1038,20 +1038,19 @@ class EnergyRankingCard extends RcCard {
     :host([hide-title]) .head .tt { visibility: hidden; }
     .box { margin-top: 10px; border-radius: 12px; padding: 10px 12px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
     .none { font-size: 13px; color: var(--secondary-text-color); }
-    /* Tabs: outlined pills, the period shown tinted; never a filled button. */
+    /* Periods: outlined pills on a see-through face (ha-* charter, never a filled button); the period shown with an
+       accent outline and its text mixed with the accent. */
     .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-    .tab { all: unset; cursor: pointer; box-sizing: border-box; min-height: 30px; padding: 5px 12px; border-radius: 999px; font-size: 12.5px;
-           font-weight: 500; color: var(--primary-text-color); border: 1px solid var(--divider-color, rgba(127,127,127,.25)); }
-    .tab.on { font-weight: 600; color: color-mix(in srgb, #c77700 70%, var(--primary-text-color, #212121));
-              background: color-mix(in srgb, #c77700 10%, transparent); border-color: color-mix(in srgb, #c77700 40%, transparent); }
-    ha-card.dk .tab.on { color: color-mix(in srgb, #c77700 45%, #fff); }
-    .tab:hover { background: color-mix(in srgb, var(--rc-idle) 12%, transparent); }
+    .tab { all: unset; cursor: pointer; box-sizing: border-box; min-height: 30px; padding: 5px 12px; border-radius: 18px; font-size: 13px;
+           font-weight: 500; color: var(--primary-text-color); border: 1px solid color-mix(in srgb, var(--primary-text-color, #212121) 18%, transparent); }
+    .tab:hover { background: color-mix(in srgb, #c77700 8%, transparent); border-color: color-mix(in srgb, #c77700 40%, transparent); }
+    .tab.on { color: color-mix(in srgb, #c77700 40%, var(--primary-text-color, #212121)); border-color: color-mix(in srgb, #c77700 60%, transparent); }
     .tab:focus-visible, .row:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     .price { margin-left: auto; font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; }
     .list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
     /* A device: a calm tile (neutral background, a round tinted icon), its bar under the name. */
     .row { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 18px 32px minmax(0, 1fr) auto;
-           align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
+           align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
     .row[data-id] { cursor: pointer; }
     .row[data-id]:hover { background: color-mix(in srgb, var(--t) 8%, var(--secondary-background-color, transparent)); }
     .row.other { background: none; --t: var(--rc-idle); }
@@ -1118,17 +1117,16 @@ class EnergyRankingCard extends RcCard {
     .pop-h .tt { min-width: 0; }
     .pop-h .title { font-size: 15px; font-weight: 600; }
     .x, .act { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-    .x { flex: none; width: 32px; height: 32px; border-radius: 50%; color: var(--secondary-text-color);
-         background: var(--secondary-background-color, rgba(127,127,127,.08)); }
+    .x { flex: none; width: 32px; height: 32px; border-radius: 50%; color: var(--secondary-text-color); border: 1px solid color-mix(in srgb, var(--primary-text-color, #212121) 18%, transparent); }
     .x ha-icon { --mdc-icon-size: 18px; }
-    .x:hover { color: var(--primary-text-color); }
+    .x:hover { color: var(--primary-text-color); background: color-mix(in srgb, #c77700 8%, transparent); border-color: color-mix(in srgb, #c77700 40%, transparent); }
     .x:focus-visible, .act:focus-visible, .kid.rest:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
             background: color-mix(in srgb, var(--k) 14%, transparent); color: color-mix(in srgb, var(--k) 55%, var(--primary-text-color, #212121)); }
     .chip ha-icon { --mdc-icon-size: 13px; }
     .ptiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
-    .ptile { min-width: 0; padding: 8px 10px; border-radius: 12px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
+    .ptile { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
     .ptile.on { background: color-mix(in srgb, #c77700 10%, var(--secondary-background-color, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, #c77700 40%, transparent); }
     .ptile .k, .ptile .s { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ptile .v { margin-top: 2px; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1151,10 +1149,10 @@ class EnergyRankingCard extends RcCard {
     /* The card of popup_card: no border or shadow of its own inside the popup. */
     .embed { margin-top: 10px; --ha-card-border-width: 0; --ha-card-box-shadow: none; --ha-card-background: var(--secondary-background-color, transparent); }
     .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 12px; }
-    .act { gap: 6px; min-height: 30px; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
-           color: var(--primary-text-color); border: 1px solid var(--divider-color, rgba(127,127,127,.25)); }
-    .act ha-icon { --mdc-icon-size: 15px; }
-    .act:hover { background: color-mix(in srgb, var(--rc-idle) 12%, transparent); }
+    .act { gap: 6px; min-height: 30px; padding: 4px 12px; border-radius: 18px; font-size: 13px; font-weight: 500;
+           color: var(--primary-text-color); border: 1px solid color-mix(in srgb, var(--primary-text-color, #212121) 18%, transparent); }
+    .act ha-icon { --mdc-icon-size: 15px; color: #c77700; }
+    .act:hover { background: color-mix(in srgb, #c77700 8%, transparent); border-color: color-mix(in srgb, #c77700 40%, transparent); }
     @container (max-width: 340px) { .ptile { padding: 6px 7px; } .ptile .v { font-size: 13.5px; } }
     @container (max-width: 340px) {
       .row { grid-template-columns: 14px 28px minmax(0, 1fr) auto; gap: 8px; padding: 7px 8px; }
