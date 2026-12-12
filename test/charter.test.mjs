@@ -7,7 +7,7 @@ import { sources } from "./source.mjs";
 
 const css = [...Object.values(sources), readFileSync(new URL("../src/energy-ranking-card.js", import.meta.url), "utf8")].join("\n");
 // The declarations of every CSS rule with this exact selector.
-const rule = (sel) => [...css.matchAll(new RegExp(`(?:^|[\\s}])${sel.replace(/[.()[\]:]/g, "\\$&")} \\{([^}]*)\\}`, "g"))].map((m) => m[1]).join(";");
+const rule = (sel) => [...css.matchAll(new RegExp(`(?:^|[\\s}])${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`, "g"))].map((m) => m[1]).join(";");
 
 test("charter: no filled button", () => {
   for (const sel of [".tab", ".tab.on", ".act", ".x"]) {
