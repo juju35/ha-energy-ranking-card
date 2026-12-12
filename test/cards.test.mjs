@@ -1233,3 +1233,27 @@ test("Now tab (#15): offered only with power sensors; YAML `power` on entities",
   const none = await make("energy-ranking-card", { period: "now" });
   assert.equal(none._items.state, "nopower");
 });
+
+test("the editor sets its schema and labels again once the language's translations are in", () => {
+  // Until its file has loaded, a language reads the English texts (scripts/i18n-split.mjs).
+  const tables = [er.ER_I18N, er.RC_I18N];
+  const saved = tables.map((t) => ({ ...t.fr }));
+  for (const t of tables) for (const k of Object.keys(t.fr)) t.fr[k] = t.en[k];
+  try {
+    const ed = new (er.customElements.get("energy-ranking-card-editor"))();
+    const config = { type: "custom:energy-ranking-card", language: "fr" };
+    ed.setConfig(config);
+    ed.hass = makeHass();
+    const form = ed.children[0];
+    const [schema, label] = [form.schema, form.computeLabel];
+    assert.equal(label({ name: "language" }), er.RC_I18N.en.ed_language ?? er.ER_I18N.en.ed_language);
+    for (const [i, t] of tables.entries()) Object.assign(t.fr, saved[i]);
+    // The redraw the translations loader asks for once the file is in: the same config object.
+    ed.setConfig(config);
+    assert.notEqual(form.schema, schema);
+    assert.notEqual(form.computeLabel, label);
+    assert.equal(form.computeLabel({ name: "language" }), saved[1].ed_language ?? saved[0].ed_language);
+  } finally {
+    for (const [i, t] of tables.entries()) Object.assign(t.fr, saved[i]);
+  }
+});
