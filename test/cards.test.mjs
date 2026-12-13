@@ -253,6 +253,21 @@ test("mini card: the trend, the device in the lead and the total cost on two lin
   assert.match(painted(card), /class="list"/);
 });
 
+test("mini card: illustration false is plain collapsed and zoomed, true or omitted keeps the banner (#18 of ha-solar-router-card)", async () => {
+  for (const config of [{}, { illustration: true }]) assert.match(painted(await make("energy-ranking-mini-card", config)), /<ha-card class="lvl-up bn">[\s\S]*class="banner/);
+  const card = await make("energy-ranking-mini-card", { illustration: false });
+  const html = painted(card);
+  assert.doesNotMatch(html, /class="banner/, "no banner collapsed");
+  assert.match(html, /<div class="mini">/);
+  assert.match(html, /<span class="st" title="\+12% vs yesterday">/);
+  assert.match(html, /<button class="subt evt" data-id="sensor\.water_heater_energy"[^>]*>Water heater leads · 3\.8 kWh of 14\.2 kWh · €2\.77<\/button>/);
+  card._zoomed = true;
+  card._sig = null;
+  card._render();
+  assert.doesNotMatch(painted(card), /class="banner/, "no banner zoomed");
+  assert.match(painted(card), /class="list"/);
+});
+
 test("tap_action: more-info opens the row's entity, none does nothing (#12)", async () => {
   const card = await make("energy-ranking-card", { tap_action: "more-info" });
   const events = [];

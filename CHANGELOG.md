@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.3 - 2026-12-13
+
+### Fixes
+- Mini card: `illustration: false` now applies to the collapsed view too. Only the expanded view honoured it: the collapsed card kept the illustrated header. It now shows the plain compact header — the bolt badge, the title, the trend and the line with the device in the lead — and the zoom button works as before.
+
 ## 1.5.2 - 2026-12-12
 
 ### Fixes

@@ -1265,7 +1265,17 @@ rcRegister(EnergyRankingCard, EnergyRankingCardEditor, "Energy Ranking Card", "T
 // ── Mini card ────────────────────────────────────────────────────────────────
 // The ranking on two lines: the title and the trend, then the device in the lead with its share and the total cost;
 // the zoom button opens the full card in place.
-class EnergyRankingMiniCard extends rcMini(EnergyRankingCard, "energy-ranking-mini-card", "") {
+class EnergyRankingMiniCard extends rcMini(
+  EnergyRankingCard,
+  "energy-ranking-mini-card",
+  `
+    /* \`illustration: false\`: the line under the title, written like a chip of the plain mini card. */
+    .mini .evt { all: unset; display: block; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 0 5px 0 4px; font-size: 12px; font-weight: 500;
+                 line-height: 24px; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mini .evt[data-id] { cursor: pointer; }
+    .mini .evt:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 4px; }
+  `,
+) {
   getCardSize() {
     return this._zoomed ? super.getCardSize() : 1;
   }
@@ -1285,11 +1295,15 @@ class EnergyRankingMiniCard extends rcMini(EnergyRankingCard, "energy-ranking-mi
             .join(" · ");
     const line = `<button class="subt evt"${top ? ` data-id="${rcEsc(top.id)}"` : ""} title="${rcEsc(text)}">${rcEsc(text)}</button>`;
     const c = this._config;
-    this.shadowRoot.innerHTML = `<style>${RC_BASE_STYLES}${this.constructor.styles}</style>
+    // `illustration: false`: the plain mini card, like the full card's classic header.
+    const banner = c.illustration !== false;
+    if (banner)
+      this.shadowRoot.innerHTML = `<style>${RC_BASE_STYLES}${this.constructor.styles}</style>
       <ha-card class="lvl-${this._level(m)} bn${dark ? " dk" : ""}">${this._banner(m, line, this._status(m), true)}</ha-card>`;
+    else this._paintMini({ level: this._level(m), icon: "mdi:flash", status: this._status(m), chips: line, cls: dark ? " dk" : "" });
     this._box = null; // the full card's box went with it (_paintTarget)
     const root = this.shadowRoot;
-    if (c.navigation_path) rcBindNav(root.querySelector(".head"), c.navigation_path);
+    if (banner && c.navigation_path) rcBindNav(root.querySelector(".head"), c.navigation_path);
     if (this._tap() !== "none") for (const el of root.querySelectorAll(".evt[data-id]")) el.addEventListener("click", () => rcMoreInfo(this, el.dataset.id));
     this._fitPill();
   }
