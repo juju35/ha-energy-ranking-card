@@ -6,35 +6,13 @@
 
 // The statistics are fetched again this often while the card is on screen (ms), and at once for a new period.
 const ER_REFRESH = 5 * 60 * 1000;
-// One loop of the banner's animation (s): the bars rise and fall once, the bolt flickers once.
+// One loop of the banner's animation (s): the appliances bob once, the bolt flickers once.
 const ER_LOOP = 2.4;
 // The colour of each status: more than the period before, less, about the same (or nothing before), nothing yet.
 const ER_COLORS = { up: "#c77700", down: "#2f9e44", flat: "#1c7ed6", none: "#8a929c" };
 
 // The dialogs that take Escape for themselves when they open over the card's detail popup (#12).
 const ER_DIALOGS = /^(ha-dialog|ha-md-dialog|ha-adaptive-dialog|ha-more-info-dialog|dialog)$/i;
-
-// ── Banner ───────────────────────────────────────────────────────────────────
-// The illustrated header's scene, drawn to the banner's right edge: four bars rising to the right, the tallest in the
-// status colour, and a lightning bolt. The bars rise and fall in turn and the bolt flickers (SVG animations, one
-// loop of ER_LOOP s). By night (the dark theme), dimmer bars. `mini`: the narrow version of the mini card.
-const erScene = ({ night, level, animate, mini }) => {
-  const pale = night ? "#5b4a33" : "#f2d9ae";
-  const top = ER_COLORS[level] || ER_COLORS.none;
-  const bars = mini ? [[4, 34], [22, 48], [40, 66]] : [[28, 30], [52, 44], [76, 58], [100, 72]];
-  const last = bars.length - 1;
-  const rect = ([x, h], i) => {
-    const y = 80 - h;
-    const breathe = animate
-      ? `<animate attributeName="y" values="${y};${y + 6};${y}" dur="${ER_LOOP}s" begin="${((i * ER_LOOP) / bars.length).toFixed(2)}s" repeatCount="indefinite"/><animate attributeName="height" values="${h};${h - 6};${h}" dur="${ER_LOOP}s" begin="${((i * ER_LOOP) / bars.length).toFixed(2)}s" repeatCount="indefinite"/>`
-      : "";
-    return `<rect class="b${i === last ? " top" : ""}" x="${x}" y="${y}" width="16" height="${h}" rx="3" fill="${i === last ? top : pale}"${i === last ? ' opacity=".85"' : ""}>${breathe}</rect>`;
-  };
-  const bx = mini ? 62 : 142;
-  const flicker = animate ? `<animate attributeName="opacity" values="1;1;.35;1;.6;1" keyTimes="0;.55;.62;.7;.78;1" dur="${ER_LOOP}s" repeatCount="indefinite"/>` : "";
-  const bolt = `<path class="bolt" d="M${bx + 16} 10 L${bx} 40 h12 l-6 28 l22 -36 h-12 l8 -22z" fill="${night ? "#f2c14e" : "#e0a100"}">${flicker}</path>`;
-  return `${bars.map(rect).join("")}${bolt}`;
-};
 
 // The status pill's place, decided by measurement after each render and each new width (the same rule on every
 // card): on the title row, right after the title, only when the whole title and the pill's whole label fit there;
@@ -535,21 +513,22 @@ class EnergyRankingCard extends RcCard {
     return `<div class="subt">${rcEsc(parts.join(" · "))}</div>`;
   }
 
-  // The illustrated header: the badge, the title, `sub` and the pill on the left, the bars and the bolt at the right, a
+  // The illustrated header: the badge, the title, `sub` and the pill on the left, the podium and the bolt at the right, a
   // 10 px ground strip edge to edge. `mini`: the mini card's narrow drawing.
   _banner(m, sub, pill, mini = false) {
     const c = this._config;
     const nav = c.navigation_path;
     const night = this._night();
     const chip = pill ? `<span class="bpill" title="${rcEsc(pill)}" aria-label="${rcEsc(pill)}"><span class="bdot"></span><span class="bpt">${rcEsc(pill)}</span></span>` : "";
-    const scene = erScene({ night, level: this._level(m), animate: this._animate(), mini });
+    const level = this._level(m);
+    const scene = podiumScene({ night, color: ER_COLORS[level], down: level === "down", mini, loop: this._animate() ? ER_LOOP : 0 });
     return `
       <div class="banner${night ? " night" : ""}">
         <div class="head${nav ? " nav" : ""}"${nav ? ' role="link" tabindex="0"' : ""}>
           <div class="badge"><ha-icon icon="mdi:flash"></ha-icon></div>
           <div class="tt"><div class="trow"><div class="title">${rcEsc(m.name)}</div>${chip}</div>${sub}</div>
         </div>
-        <svg class="room" viewBox="0 0 ${mini ? 96 : 180} 80" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">${scene}</svg>
+        <svg class="room" viewBox="200 0 230 80" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">${scene}</svg>
         <div class="ground"></div>
       </div>`;
   }
@@ -569,6 +548,7 @@ class EnergyRankingCard extends RcCard {
       const banner = row.closest(".banner");
       erPlacePill(banner || row.closest(".head"), row, banner?.querySelector(".ground"));
     }
+    fitScene(this.shadowRoot, ".trow > .title, .subt, .bpill", 0.62);
   }
 
   // The tabs (day, week, month) and the price on the right.
@@ -1162,9 +1142,9 @@ class EnergyRankingCard extends RcCard {
     /* Illustrated header (banner): 90 px, edge to edge, the title on a warm wall, the bars and the bolt at the right, a
        10 px ground strip at the bottom. The badge's icon is in the status colour, by day and night. */
     .banner { position: relative; display: flex; height: 90px; margin: -12px -12px 0; overflow: hidden;
-              background: linear-gradient(180deg, #fff6e6 0%, #fbe8c8 100%);
+              background: repeating-linear-gradient(90deg, rgba(255,255,255,.28) 0 8px, transparent 8px 16px), linear-gradient(180deg, #fff3d9, #fde0ae);
               --bt: #0d2a45; --bs: #3b5b78; --ic: color-mix(in srgb, var(--c) 85%, #10283f); --sw: min(180px, 46%); }
-    .banner.night { background: linear-gradient(180deg, #241d14 0%, #2e251a 100%); --bt: #fff; --bs: rgba(255,255,255,.78); --ic: color-mix(in srgb, var(--c) 72%, #fff); }
+    .banner.night { background: repeating-linear-gradient(90deg, rgba(255,255,255,.03) 0 8px, transparent 8px 16px), linear-gradient(180deg, #3a2f1f, #4a3b25); --bt: #fff; --bs: rgba(255,255,255,.78); --ic: color-mix(in srgb, var(--c) 72%, #fff); }
     .banner .head { position: relative; z-index: 1; flex: 1; min-width: 0; height: 80px; box-sizing: border-box;
                     padding: 0 calc(var(--sw) + 4px) 0 14px; flex-wrap: nowrap; }
     .banner .head::after { content: none; }
@@ -1172,9 +1152,10 @@ class EnergyRankingCard extends RcCard {
     .banner.night .badge { background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
     .banner .title { color: var(--bt); }
     .banner .subt { color: var(--bs); font-size: 13px; }
-    .banner .room { position: absolute; right: 0; bottom: 10px; width: var(--sw); height: calc(80px * var(--sk, 1)); }
-    .banner .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: repeating-linear-gradient(90deg, #dcb77c 0 18px, #e7c891 18px 36px); }
-    .banner.night .ground { background: repeating-linear-gradient(90deg, #4a3a25 0 18px, #56442c 18px 36px); }
+    .banner .room { position: absolute; right: 0; bottom: 10px; width: calc(230px * var(--sk, 1)); height: calc(80px * var(--sk, 1));
+                    -webkit-mask-image: linear-gradient(90deg, transparent var(--sf0, 0px), #000 var(--sf1, 34px)); mask-image: linear-gradient(90deg, transparent var(--sf0, 0px), #000 var(--sf1, 34px)); }
+    .banner .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(#b98a5c, #b98a5c) 0 0 / 100% 1px no-repeat, repeating-linear-gradient(90deg, #dcb077 0 40px, #c79a5f 40px 41px); }
+    .banner.night .ground { background: linear-gradient(#6b5335, #6b5335) 0 0 / 100% 1px no-repeat, repeating-linear-gradient(90deg, #5b4630 0 40px, #4a3825 40px 41px); }
     /* The mini card's expand / collapse button: 24 px, frosted, 5 px from the banner's top right corner. */
     .banner .zoom { position: absolute; z-index: 2; top: 5px; right: 5px; width: 24px; height: 24px; margin: 0; color: #33506b;
                     background: rgba(255,255,255,.55); box-shadow: inset 0 0 0 1px rgba(255,255,255,.7); backdrop-filter: blur(4px); }
@@ -1213,11 +1194,10 @@ class EnergyRankingCard extends RcCard {
     ha-card.bn { padding: 0; }
     ha-card.bn > .banner { margin: 0; --sw: 86px; }
     /* Narrower cards: the bars are drawn smaller (75 %, 62 %, then 50 % of their height, their left part cropped). */
-    @container (max-width: 420px) { .banner { --sw: 136px; --sk: .75; } }
+    @container (max-width: 420px) { .banner { --sw: 136px; } }
     @container (max-width: 340px) { .banner { --sw: 100px; --sk: .62; } }
     @container (max-width: 260px) { .banner { --sw: 64px; --sk: .5; } }
     /* The mini card's drawing stays whole, clear of the zoom button; under 340 px the text needs the room. */
-    ha-card.bn > .banner .room { right: 34px; }
     @container (max-width: 340px) { ha-card.bn > .banner .room { display: none; } ha-card.bn > .banner .head { padding-right: 34px; } }
     /* The mini card's second line: the device in the lead, plain text cut with an ellipsis. */
     .banner .evt { all: unset; display: block; min-width: 0; color: var(--bs); font-size: 13px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

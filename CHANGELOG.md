@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0 - 2026-12-22
+
+### Features
+- The illustrated header is redrawn as a podium: the washing machine, the water heater and the oven on their steps, the first one in the colour of the status.
+- When less was used than in the period before, a green arrow takes the bolt's place. The bolt still flickers and the appliances bob in turn.
+- The mini card shows the winner alone, clear of its button. The picture fades in right of the text, whatever the length of the title and the width of the card.
+
 ## 1.5.3 - 2026-12-13
 
 ### Fixes
