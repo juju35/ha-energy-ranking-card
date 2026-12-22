@@ -9,4 +9,5 @@ import "./energy.js";
 import "./helpers.js";
 import "./base-card.js";
 import "./mini-cards.js";
+import "./scene.js";
 import "./common-styles.js";
