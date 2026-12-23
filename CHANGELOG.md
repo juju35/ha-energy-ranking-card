@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Features
+- **Detail popup** (#27): a fourth tile, **This year** (**Last 365 days** with `period_mode: rolling`), and a tap on a tile switches to its period: the chart, the rank, the trend and the share follow, and the card's tab with them, the popup staying open. The tiles are now two by two.
+
 ## 1.7.0 - 2026-12-23
 
 ### Features

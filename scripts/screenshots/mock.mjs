@@ -71,11 +71,11 @@ const SCENES = {
       "sensor.desk_pc_energy": 142,
     },
   },
-  // The water heater's detail popup (#12): its own kWh for today, this week and this month; its plug's switch (#24).
+  // The water heater's detail popup (#12): its own kWh for today, this week, this month and this year; its plug's switch (#24).
   detail: {
     period: "day",
     plug: "sensor.water_heater_energy",
-    specs: { ...DAY, "sensor.water_heater_energy": { day: [3.8, 3.4], week: [21.4, 24.0], month: [96.1, 94.0] } },
+    specs: { ...DAY, "sensor.water_heater_energy": { day: [3.8, 3.4], week: [21.4, 24.0], month: [96.1, 94.0], year: [1180, 1265] } },
   },
   // A UPS powering a server, a switch and the access points (the Energy dashboard's upstream device).
   upstream: {
@@ -158,6 +158,15 @@ export const pageScript = () => `(() => {
     const out = {};
     for (const id of msg.statistic_ids) {
       const v = this.__specs[id];
+      // Month by month from the start of last year (the detail's year): heavier in winter, last year whole.
+      if (msg.period === "month") {
+        const w = [5, 5, 4, 3, 3, 2, 2, 2, 3, 3, 4, 5];
+        const y = new R(to).getFullYear();
+        const m = new R(to).getMonth();
+        const sum = w.slice(0, m + 1).reduce((a, b) => a + b, 0);
+        if (v?.year) out[id] = [1, 0].flatMap((back) => w.slice(0, back ? 12 : m + 1).map((x, i) => ({ start: new R(y - back, i, 1).getTime(), change: (v.year[back] * x) / sum })));
+        continue;
+      }
       if (v && !Array.isArray(v) && kindOf(from, to) === "month") {
         out[id] = nested(v, from, to);
         continue;

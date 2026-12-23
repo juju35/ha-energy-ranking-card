@@ -405,6 +405,9 @@ class EnergyRankingCard extends RcCard {
       ...base,
       state: items.length ? "ok" : "none",
       items,
+      // Beyond `max_items`, and with nothing used: for the detail popup moved to this period (_popTarget).
+      rows,
+      pool: all,
       other,
       total,
       trend: erTrend(total.kwh, total.prev),
@@ -719,10 +722,11 @@ class EnergyRankingCard extends RcCard {
   }
 
   // The device of the popup in the ranking: its row (or the rest of an upstream device, `rest`), its rank among the
-  // rows, its upstream device; null once it is no longer shown.
+  // rows, its upstream device; null once it is no longer shown — but a period picked in the popup (`keep`, #27) keeps
+  // the device there, ranked beyond `max_items` or with nothing used.
   _popTarget(m) {
     const pop = this._pop;
-    if (!pop || m?.state !== "ok") return null;
+    if (!pop || (m?.state !== "ok" && !(pop.keep && m?.state === "none"))) return null;
     const find = (list, parent) => {
       for (const [n, i] of list.entries()) {
         if (i.rest) continue;
@@ -736,12 +740,15 @@ class EnergyRankingCard extends RcCard {
       }
       return null;
     };
-    return find(m.items, null);
+    const shown = find(m.items, null);
+    if (shown || !pop.keep) return shown;
+    const item = pop.id && m.pool?.find((i) => i.id === pop.id);
+    return find(m.rows || [], null) || (item ? { item, rank: null, parent: null, rest: false } : null);
   }
 
   // The statistics of the popup's device, in one request hour by hour from the earliest stretch before (last month's
-  // start): the day, the week, the month and the stretch before each, so that its cost follows an hourly price; month
-  // by month from last year on the Year tab. With every device under it and their prices, read as the card reads them:
+  // start): the day, the week, the month and the stretch before each, so that its cost follows an hourly price; and one
+  // month by month from last year, for the year. With every device under it and their prices, read as the card reads them:
   // a device counts those under it at their own price (#10), the rest of an upstream device is the upstream device
   // minus all of them, whatever the ranking shows of them now.
   async _fetchPop(token) {
@@ -755,10 +762,9 @@ class EnergyRankingCard extends RcCard {
     const ids = [...new Set([...tree, ...prices])];
     const now = Date.now();
     const at = (p) => this._range(p, now);
-    const ranges = { day: at("day"), week: at("week"), month: at("month") };
-    if (this._period() === "year") ranges.year = at("year");
+    const ranges = { day: at("day"), week: at("week"), month: at("month"), year: at("year") };
     const from = Math.min(ranges.day.prev, ranges.week.prev, ranges.month.prev);
-    const asks = [this._ask(ids, from, now, "hour"), ranges.year ? this._ask(ids, ranges.year.prev, now, this._rolling() ? "day" : "month") : {}];
+    const asks = [this._ask(ids, from, now, "hour"), this._ask(ids, ranges.year.prev, now, this._rolling() ? "day" : "month")];
     const ask = (this._popAsk = (this._popAsk || 0) + 1);
     const [hourly, monthly] = (await Promise.all(asks)).map(erNorm);
     // Dropped once the popup closed or moved on, or when a later request (a refresh) was sent; the data shown until then.
@@ -874,6 +880,8 @@ class EnergyRankingCard extends RcCard {
   _drawPop(m) {
     if (!this._pop) return;
     const t = this._popTarget(m);
+    // Another period picked in the popup: what it shows stays until the statistics of that period are in.
+    if (!t && m?.state === "loading" && this._popEl) return;
     if (!t) {
       this._closePop();
       return;
@@ -914,6 +922,14 @@ class EnergyRankingCard extends RcCard {
       if (sw) rcCall(this._hass, "homeassistant", sw.on ? "turn_off" : "turn_on", { entity_id: sw.id });
       return;
     }
+    // A tile: the card and its popup move to that period, the popup stays open (#27).
+    if (act?.startsWith("period-")) {
+      this._pop = { ...this._pop, keep: true };
+      this._tab = act.slice(7);
+      this._sig = null;
+      this._render();
+      return;
+    }
     this._closePop(!act);
     if (!t || !act) return;
     if (act === "more") rcMoreInfo(this, t.item.id);
@@ -950,7 +966,7 @@ class EnergyRankingCard extends RcCard {
     return { label: item.name, head, body, acts };
   }
 
-  // The built-in detail: chips (trend, rank before, upstream device), the three tiles, the chart, the share bar. Built
+  // The built-in detail: chips (trend, rank before, upstream device), the tiles of the periods (each a button that moves the card to it, #27), the chart, the share bar. Built
   // again only when what it shows changed, not on each update of Home Assistant.
   _popDetail(m, t, share) {
     const { item, rank, parent } = t;
@@ -987,12 +1003,12 @@ class EnergyRankingCard extends RcCard {
       rank && item.prevRank ? chip(ER_COLORS.flat, "mdi:podium", this._tp("was", period, { n: item.prevRank })) : "",
       parent && !t.rest ? chip(ER_COLORS.none, "mdi:file-tree", this._t("inside", { name: parent.name })) : "",
     ].join("");
-    const tiles = ["day", "week", "month"]
+    const tiles = ER_PERIODS
       .map((p) => {
         // The current period of a rest from its hour-by-hour statistics once loaded, as its chart and other tiles are.
         const v = p === period && !(t.rest && d) ? item : this._popPeriod(p, true);
         const s = v?.cost != null ? `<div class="s">${rcEsc(this._money(v.cost))}</div>` : "";
-        return `<div class="ptile${p === period ? " on" : ""}"><div class="k">${rcEsc(this._tp("sub", p))}</div><div class="v">${v ? rcEsc(this._kwh(v.kwh)) : "…"}</div>${s}</div>`;
+        return `<button class="ptile${p === period ? " on" : ""}" data-act="period-${p}" aria-pressed="${p === period}"><div class="k">${rcEsc(this._tp("sub", p))}</div><div class="v">${v ? rcEsc(this._kwh(v.kwh)) : "…"}</div>${s}</button>`;
       })
       .join("");
     // On the Now tab, the chart of today (#15).
@@ -1095,7 +1111,7 @@ class EnergyRankingCard extends RcCard {
        Assistant's header, buttons and tabs; its inset and corners follow ha-card's as drawn (_fitLayer). */
     :host { position: relative; isolation: isolate; }
     .paint { display: contents; }
-    :host([popped]) ha-card { min-height: 420px; }
+    :host([popped]) ha-card { min-height: 490px; }
     .layer { position: absolute; inset: var(--ha-card-border-width, 1px); z-index: 5; overflow: hidden; container-type: inline-size;
              border-radius: calc(var(--ha-card-border-radius, var(--ha-border-radius-lg, 12px)) - var(--ha-card-border-width, 1px)); }
     .scrim { position: absolute; inset: 0; background: color-mix(in srgb, #000 28%, transparent);
@@ -1122,9 +1138,11 @@ class EnergyRankingCard extends RcCard {
     .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
             background: color-mix(in srgb, var(--k) 14%, transparent); color: color-mix(in srgb, var(--k) 55%, var(--primary-text-color, #212121)); }
     .chip ha-icon { --mdc-icon-size: 13px; }
-    .ptiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
-    .ptile { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
+    .ptiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+    .ptile { all: unset; box-sizing: border-box; cursor: pointer; min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
     .ptile.on { background: color-mix(in srgb, #c77700 10%, var(--secondary-background-color, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, #c77700 40%, transparent); }
+    .ptile:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, #c77700 40%, transparent); }
+    .ptile:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     .ptile .k, .ptile .s { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ptile .v { margin-top: 2px; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .chart { margin-top: 10px; padding: 8px 10px 6px; border-radius: 12px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
