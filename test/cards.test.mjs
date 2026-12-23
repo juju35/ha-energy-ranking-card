@@ -609,9 +609,13 @@ test("a tap opens the device's detail at the top of the card: rank, share, trend
   rows[0].fn();
   assert.equal(card._pop.id, "sensor.water_heater_energy");
   for (let i = 0; i < 4; i++) await settle();
-  // One request hour by hour from the start of last month: today, this week and this month and the stretch before each.
+  // Hour by hour from the start of last month: today, this week and this month and the stretch before each; month by
+  // month from the start of last year for the year.
   const asked = hass.ws.slice(before);
-  assert.deepEqual(json(asked.map((m) => [m.period, Date.parse(m.start_time), m.end_time, m.statistic_ids])), [["hour", at(10, 1), new Date(NOW).toISOString(), ["sensor.water_heater_energy"]]]);
+  assert.deepEqual(json(asked.map((m) => [m.period, Date.parse(m.start_time), m.end_time, m.statistic_ids])), [
+    ["hour", at(10, 1), new Date(NOW).toISOString(), ["sensor.water_heater_energy"]],
+    ["month", at(1, 1, 0, 2025), new Date(NOW).toISOString(), ["sensor.water_heater_energy"]],
+  ]);
   // A layer beside ha-card in the shadow root: the veil, then the dialog.
   assert.equal(card._popEl.parentNode, card.shadowRoot);
   assert.equal(card._popEl.children[0].className, "scrim");
@@ -621,7 +625,7 @@ test("a tap opens the device's detail at the top of the card: rank, share, trend
   assert.match(html, /^\{"role":"dialog","aria-modal":"true","tabindex":"-1","aria-label":"Water heater"\}/);
   assert.match(html, /<div class="subt">#1 · 27% of total · Today<\/div>/);
   assert.match(html, /\+12% vs yesterday/);
-  assert.match(html, /<div class="ptile on"><div class="k">Today<\/div><div class="v">3\.8 kWh<\/div><div class="s">€0\.74<\/div>/);
+  assert.match(html, /<button class="ptile on" data-act="period-day" aria-pressed="true"><div class="k">Today<\/div><div class="v">3\.8 kWh<\/div><div class="s">€0\.74<\/div>/);
   // The mock spreads the month's 3.8 kWh evenly since the 1st: this week (110 of its 638 hours) has 0.66 kWh of it.
   assert.match(html, /<div class="k">This week<\/div><div class="v">0\.66 kWh<\/div><div class="s">€0\.13<\/div>/);
   assert.match(html, /<div class="k">This month<\/div><div class="v">3\.8 kWh<\/div>/);
@@ -683,6 +687,40 @@ test("the popup closes on ✕, Escape, a tab, a new config and when the card goe
   assert.match(path, /^\/history\?entity_id=sensor\.oven_energy&start_date=/);
   er.window.history.pushState = () => {};
   delete er.window.dispatchEvent;
+});
+
+const tapTile = (card, p) => card._popEl.listeners.click({ stopPropagation() {}, target: { closest: () => ({ dataset: { act: `period-${p}` } }) } });
+
+test("a tap on a tile of the detail switches the card and the popup to its period, the popup kept open (#27)", async () => {
+  for (const [config, year] of [[{}, "This year"], [{ period_mode: "rolling" }, "Last 365 days"]]) {
+    const card = await make("energy-ranking-card", config, makeHass());
+    open(card, { id: "sensor.water_heater_energy" });
+    await settled();
+    assert.match(popup(card), new RegExp(`data-act="period-year" aria-pressed="false"><div class="k">${year}</div><div class="v">[\\d.,]+ kWh`));
+    tapTile(card, "year");
+    assert.ok(card._popEl, "open while the statistics load");
+    await settled();
+    assert.equal(card._period(), "year");
+    assert.equal(card._items.period, "year");
+    assert.match(popup(card), /class="ptile on" data-act="period-year" aria-pressed="true"/);
+    assert.match(popup(card), /By month/);
+    assert.match(popup(card), new RegExp(`<div class="subt">#1 [^<]*${year}</div>`));
+  }
+});
+
+test("a period picked in the detail keeps a device beyond max_items, or with nothing used, in the popup (#27)", async () => {
+  const card = await make("energy-ranking-card", { max_items: 1 }, makeHass());
+  open(card, { id: "sensor.water_heater_energy" });
+  await settled();
+  const m = card._items;
+  const oven = "sensor.oven_energy";
+  assert.ok(!m.items.some((i) => i.id === oven));
+  card._pop = { id: oven };
+  assert.equal(card._popTarget(m), null, "not picked in the popup: closed as before");
+  card._pop = { id: oven, keep: true };
+  assert.equal(card._popTarget(m).rank, 3);
+  const unused = { ...m, state: "none", items: [], rows: [] };
+  assert.deepEqual([card._popTarget(unused).item.id, card._popTarget(unused).rank], [oven, null]);
 });
 
 test("the switch of a device: its own plug found, a child lock or an unclear one left out, the config first (#24)", () => {
@@ -946,7 +984,18 @@ test("a popup's statistics coming back after it closed, or after another device 
   const card = await make("energy-ranking-card", {}, hass);
   const answer = hass.callWS;
   const pending = [];
-  hass.callWS = (msg) => new Promise((resolve) => pending.push(() => resolve(answer(msg))));
+  // The two requests of an opening (hour by hour, month by month) answered together.
+  let both = [];
+  hass.callWS = (msg) =>
+    new Promise((resolve) => {
+      both.push(() => resolve(answer(msg)));
+      if (both.length < 2) return;
+      const pair = both;
+      both = [];
+      pending.push(() => {
+        for (const f of pair) f();
+      });
+    });
   open(card, { id: "sensor.oven_energy" });
   open(card, { id: "sensor.fridge_energy" });
   pending[0]();
@@ -1177,16 +1226,16 @@ test("the open detail follows the card's refreshes, its data kept until the new 
   await settled();
   pending.shift()(); // the card's own statistics
   await settled();
-  assert.equal(pending.length, 1, "the popup's statistics asked for again");
+  assert.equal(pending.length, 2, "the popup's statistics asked for again");
   assert.equal(card._popData, first, "the old data shown meanwhile");
   // A second refresh before the first answer: only the last answer is kept.
   card._fetchPop(card._popToken);
-  const late = pending.shift();
-  pending.shift()();
+  const late = pending.splice(0, 2);
+  for (const f of pending.splice(0)) f();
   await settled();
   const second = card._popData;
   assert.ok(second.n > first.n);
-  late();
+  for (const f of late) f();
   await settled();
   assert.equal(card._popData, second, "an older answer dropped");
   hass.callWS = answer;
