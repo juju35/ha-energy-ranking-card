@@ -57,6 +57,8 @@ export default {
     share_home: "Udeo u potrošnji kuće",
     history: "Istorija",
     more_info: "Više informacija",
+    turn_off: "Isključi",
+    turn_on: "Uključi",
     close: "Zatvori",
     ed_tap_action: "Dodir na uređaj",
     ed_tap_details: "Prozor sa detaljima",

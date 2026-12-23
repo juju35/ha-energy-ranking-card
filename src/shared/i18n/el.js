@@ -57,6 +57,8 @@ export default {
     share_home: "Μερίδιο στην κατανάλωση του σπιτιού",
     history: "Ιστορικό",
     more_info: "Περισσότερα",
+    turn_off: "Απενεργοποίηση",
+    turn_on: "Ενεργοποίηση",
     close: "Κλείσιμο",
     ed_tap_action: "Πάτημα σε συσκευή",
     ed_tap_details: "Παράθυρο λεπτομερειών",

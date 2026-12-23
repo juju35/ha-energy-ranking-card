@@ -57,6 +57,8 @@ export default {
     share_home: "Andel af husets forbrug",
     history: "Historik",
     more_info: "Mere info",
+    turn_off: "Sluk",
+    turn_on: "Tænd",
     close: "Luk",
     ed_tap_action: "Tryk på en enhed",
     ed_tap_details: "Detaljevindue",

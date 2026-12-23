@@ -685,6 +685,63 @@ test("the popup closes on ✕, Escape, a tab, a new config and when the card goe
   delete er.window.dispatchEvent;
 });
 
+test("the switch of a device: its own plug found, a child lock or an unclear one left out, the config first (#24)", () => {
+  const stat = "sensor.oven_energy";
+  const withSwitches = (list) => {
+    const hass = makeHass();
+    for (const [id, attributes = {}, entry = {}] of list) {
+      hass.states[id] = { state: "on", attributes };
+      hass.entities[id] = { entity_id: id, device_id: `dev_${stat}`, ...entry };
+    }
+    return hass;
+  };
+  const find = (list, config = {}) => er.erSwitch(withSwitches(list), config, stat);
+  assert.equal(find([]), null);
+  assert.equal(find([["switch.oven"]]), "switch.oven", "named after the sensor");
+  assert.equal(find([["switch.oven"], ["switch.oven_child_lock"]]), "switch.oven");
+  assert.equal(find([["switch.plug_3", { friendly_name: "Oven" }]]), "switch.plug_3", "the device's name");
+  assert.equal(find([["switch.plug_3", { device_class: "outlet" }]]), "switch.plug_3", "an outlet");
+  assert.equal(find([["switch.oven_child_lock", { friendly_name: "Oven Child lock" }]]), null);
+  assert.equal(find([["switch.oven", {}, { entity_category: "config" }]]), null);
+  assert.equal(find([["switch.oven", {}, { hidden: true }]]), null);
+  const outlet = { device_class: "outlet" };
+  assert.equal(find([["switch.strip_1", outlet], ["switch.strip_2", outlet]]), null, "two outlets, neither named after the sensor");
+  assert.equal(find([["switch.relay", outlet], ["sensor.channel_2", { device_class: "energy" }]]), null, "two meters, one relay");
+  const plug = [["switch.oven"]];
+  assert.equal(find(plug, { switches: { [stat]: "light.oven" } }), "light.oven");
+  assert.equal(find(plug, { switches: { [stat]: false } }), null);
+  assert.equal(find(plug, { switches: false }), null);
+  assert.equal(find(plug, { entities: [{ entity: stat, switch: "switch.other" }] }), "switch.other");
+  assert.equal(find(plug, { entities: [{ entity: stat, switch: false }] }), null);
+});
+
+test("the popup's Turn off button: the switch called, the popup kept open, Turn on once off, nothing while unavailable (#24)", async () => {
+  const hass = makeHass();
+  const calls = [];
+  hass.callService = async (...a) => calls.push(json(a));
+  const card = await make("energy-ranking-card", { switches: { "sensor.oven_energy": "switch.plug" } }, hass);
+  const set = (state) => {
+    hass.states["switch.plug"] = { state, attributes: {} };
+    card.hass = hass;
+  };
+  set("on");
+  const rows = [btn({ id: "sensor.oven_energy" })];
+  bindRows(card, rows);
+  rows[0].fn();
+  const click = () => card._popEl.listeners.click({ stopPropagation() {}, target: { closest: () => ({ dataset: { act: "switch" } }) } });
+  assert.match(popup(card), /data-act="switch">.*?Turn off<\/button>/);
+  click();
+  assert.deepEqual(calls, [["homeassistant", "turn_off", { entity_id: "switch.plug" }]]);
+  assert.ok(card._pop, "still open");
+  set("off");
+  assert.match(popup(card), /data-act="switch">.*?Turn on<\/button>/);
+  click();
+  assert.equal(calls[1][1], "turn_on");
+  set("unavailable");
+  assert.doesNotMatch(popup(card), /data-act="switch"/);
+  assert.match(popup(card), /data-act="history"/);
+});
+
 test("the rest of an upstream device opens its own detail: the upstream device minus what hangs under it", async () => {
   const specs = { "sensor.ups": { cur: 10, prev: 10 }, "sensor.server": { cur: 6.5, prev: 6 } };
   const prefs = { energy_sources: [], device_consumption: [{ stat_consumption: "sensor.ups", name: "UPS" }, { stat_consumption: "sensor.server", name: "Server", included_in_stat: "sensor.ups" }] };

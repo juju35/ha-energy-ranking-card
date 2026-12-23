@@ -57,6 +57,8 @@ export default {
     share_home: "Aandeel in het verbruik van het huis",
     history: "Geschiedenis",
     more_info: "Meer info",
+    turn_off: "Uitschakelen",
+    turn_on: "Inschakelen",
     close: "Sluiten",
     ed_tap_action: "Tik op een apparaat",
     ed_tap_details: "Detailvenster",

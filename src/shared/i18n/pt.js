@@ -57,6 +57,8 @@ export default {
     share_home: "Parte do consumo da casa",
     history: "Histórico",
     more_info: "Mais informações",
+    turn_off: "Desligar",
+    turn_on: "Ligar",
     close: "Fechar",
     ed_tap_action: "Toque num aparelho",
     ed_tap_details: "Janela de detalhe",

@@ -57,6 +57,8 @@ export default {
     share_home: "Részesedés a ház fogyasztásából",
     history: "Előzmények",
     more_info: "További információ",
+    turn_off: "Kikapcsolás",
+    turn_on: "Bekapcsolás",
     close: "Bezárás",
     ed_tap_action: "Koppintás egy eszközre",
     ed_tap_details: "Részletek ablak",

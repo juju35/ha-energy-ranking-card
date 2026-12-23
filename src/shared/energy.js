@@ -375,6 +375,33 @@ export const erPopupCard = (config, stat) => {
   return card(map?.[stat]) || own?.popup_card || card(config?.popup_card);
 };
 
+// The switch of a device, for its detail popup's Turn off / Turn on button (#24): the config's — `switches` (a map
+// sensor → entity), else `switch` on its line of `entities`; `false` there for no button, `switches: false` for none at
+// all — else the switch of the same Home Assistant device, when it is plainly the one that cuts its power: named after
+// the energy sensor (switch.plug for sensor.plug_energy, the longest such name on a power strip), or alone on the
+// device as an outlet or under the device's own name. A child lock or an indicator light is never taken for it.
+export const erSwitch = (hass, config, stat) => {
+  const map = config?.switches;
+  if (map === false) return null;
+  const line = (config?.entities || []).find((e) => e && typeof e === "object" && e.entity === stat);
+  const set = map?.[stat] ?? line?.switch;
+  if (set != null) return typeof set === "string" && set.includes(".") ? set : null;
+  const all = Object.entries(hass?.entities || {});
+  const dev = hass?.entities?.[stat]?.device_id;
+  if (!dev) return null;
+  const mine = all.filter(([, e]) => e.device_id === dev);
+  const found = mine.filter(([id, e]) => id.startsWith("switch.") && !e.entity_category && !e.hidden && hass.states?.[id]).map(([id]) => id);
+  const base = stat.slice(stat.indexOf(".") + 1);
+  const named = found.filter((id) => base.startsWith(`${id.slice(7)}_`)).sort((a, b) => b.length - a.length);
+  if (named.length) return named[0];
+  // Several energy sensors on the device (a meter with a relay): nothing tells which one the switch cuts.
+  const meters = mine.filter(([id]) => hass.states?.[id]?.attributes?.device_class === "energy").length;
+  if (found.length !== 1 || meters > 1) return null;
+  const at = hass.states[found[0]].attributes || {};
+  const d = hass.devices?.[dev];
+  return at.device_class === "outlet" || (at.friendly_name && at.friendly_name === (d?.name_by_user || d?.name)) ? found[0] : null;
+};
+
 // `value` with `$entity` and `$name` replaced by the device's in every string, however deep (keys are left alone).
 export const erSubst = (value, vars) => {
   if (typeof value === "string") return value.replace(/\$(entity|name)\b/g, (m, k) => vars[k] ?? m);

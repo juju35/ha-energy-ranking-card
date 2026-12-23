@@ -57,6 +57,8 @@ export default {
     share_home: "Andel av husets förbrukning",
     history: "Historik",
     more_info: "Mer info",
+    turn_off: "Stäng av",
+    turn_on: "Slå på",
     close: "Stäng",
     ed_tap_action: "Tryck på en enhet",
     ed_tap_details: "Detaljfönster",

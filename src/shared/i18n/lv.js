@@ -57,6 +57,8 @@ export default {
     share_home: "Daļa no mājas patēriņa",
     history: "Vēsture",
     more_info: "Vairāk informācijas",
+    turn_off: "Izslēgt",
+    turn_on: "Ieslēgt",
     close: "Aizvērt",
     ed_tap_action: "Pieskāriens ierīcei",
     ed_tap_details: "Detaļu logs",

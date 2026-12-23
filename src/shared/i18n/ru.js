@@ -57,6 +57,8 @@ export default {
     share_home: "Доля в потреблении дома",
     history: "История",
     more_info: "Подробнее",
+    turn_off: "Выключить",
+    turn_on: "Включить",
     close: "Закрыть",
     ed_tap_action: "Нажатие на устройство",
     ed_tap_details: "Окно с деталями",

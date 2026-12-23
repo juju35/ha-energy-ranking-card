@@ -57,6 +57,8 @@ export default {
     share_home: "Partea din consumul casei",
     history: "Istoric",
     more_info: "Mai multe informații",
+    turn_off: "Oprește",
+    turn_on: "Pornește",
     close: "Închide",
     ed_tap_action: "Atingere pe un aparat",
     ed_tap_details: "Fereastră de detalii",
