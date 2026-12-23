@@ -291,7 +291,7 @@ The source is split into ES modules under `src/shared/` (entry `src/shared/index
 
 1. Bump `version` in `package.json`
 2. Add a `## <version>` section at the top of [CHANGELOG.md](https://github.com/juju35/ha-energy-ranking-card/blob/main/CHANGELOG.md)
-3. Merge a `feat` or `fix` pull request into `main`: the **Release** workflow builds the card, creates the tag and the GitHub release with the changelog section as notes, and attaches `ha-energy-ranking-card.js` and its translation files
+3. Merge to `main`, then run the **Release** workflow by hand (`gh workflow run release.yml`): it builds the card, creates the tag and the GitHub release with the changelog section as notes, and attaches `ha-energy-ranking-card.js` and its translation files
 
 ## Translations
 
