@@ -57,6 +57,8 @@ export default {
     share_home: "Anteil am Verbrauch des Hauses",
     history: "Verlauf",
     more_info: "Mehr Infos",
+    turn_off: "Ausschalten",
+    turn_on: "Einschalten",
     close: "Schließen",
     ed_tap_action: "Tippen auf ein Gerät",
     ed_tap_details: "Detail-Popup",

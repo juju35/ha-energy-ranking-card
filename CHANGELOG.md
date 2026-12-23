@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0 - 2026-12-23
+
+### Features
+- The detail popup has a **Turn off** button (**Turn on** once off) at its bottom when the device has a switch, such as a smart plug (#24). The switch of the same Home Assistant device is found by itself; the new `switches` option (YAML: energy sensor → entity), or `switch` on a line of `entities`, sets another one, `false` removes the button from a device that must stay on, and `switches: false` removes it everywhere.
+
 ## 1.6.0 - 2026-12-22
 
 ### Features

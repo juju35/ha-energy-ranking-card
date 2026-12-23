@@ -57,6 +57,8 @@ export default {
     share_home: "Part de la consommation de la maison",
     history: "Historique",
     more_info: "Plus d'infos",
+    turn_off: "Éteindre",
+    turn_on: "Allumer",
     close: "Fermer",
     ed_tap_action: "Appui sur un appareil",
     ed_tap_details: "Fenêtre de détail",

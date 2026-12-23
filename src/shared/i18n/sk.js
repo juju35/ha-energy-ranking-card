@@ -57,6 +57,8 @@ export default {
     share_home: "Podiel na spotrebe domu",
     history: "História",
     more_info: "Viac informácií",
+    turn_off: "Vypnúť",
+    turn_on: "Zapnúť",
     close: "Zavrieť",
     ed_tap_action: "Ťuknutie na zariadenie",
     ed_tap_details: "Okno s podrobnosťami",

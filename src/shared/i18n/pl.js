@@ -57,6 +57,8 @@ export default {
     share_home: "Udział w zużyciu domu",
     history: "Historia",
     more_info: "Więcej informacji",
+    turn_off: "Wyłącz",
+    turn_on: "Włącz",
     close: "Zamknij",
     ed_tap_action: "Dotknięcie urządzenia",
     ed_tap_details: "Okno szczegółów",

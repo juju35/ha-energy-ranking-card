@@ -57,6 +57,8 @@ export default {
     share_home: "Delež porabe hiše",
     history: "Zgodovina",
     more_info: "Več informacij",
+    turn_off: "Izklopi",
+    turn_on: "Vklopi",
     close: "Zapri",
     ed_tap_action: "Dotik naprave",
     ed_tap_details: "Okno s podrobnostmi",

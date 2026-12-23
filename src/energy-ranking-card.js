@@ -908,6 +908,12 @@ class EnergyRankingCard extends RcCard {
     ev.stopPropagation();
     const act = el.dataset.act;
     const t = this._popTarget(this._items);
+    // Turn off / Turn on (#24): the popup stays open, the button follows the switch's state.
+    if (act === "switch") {
+      const sw = t && this._popSwitch(t);
+      if (sw) rcCall(this._hass, "homeassistant", sw.on ? "turn_off" : "turn_on", { entity_id: sw.id });
+      return;
+    }
     this._closePop(!act);
     if (!t || !act) return;
     if (act === "more") rcMoreInfo(this, t.item.id);
@@ -917,7 +923,16 @@ class EnergyRankingCard extends RcCard {
     }
   }
 
-  // The popup's parts: its header, the card of `popup_card` or the built-in detail, then History and More info.
+  // The switch of the popup's device and whether it is on (erSwitch); null without one, or while it is unavailable. The
+  // rest of an upstream device has none.
+  _popSwitch(t) {
+    const id = t.rest ? null : erSwitch(this._hass, this._config, t.item.id);
+    const state = id && this._hass.states?.[id]?.state;
+    return state === "on" || state === "off" ? { id, on: state === "on" } : null;
+  }
+
+  // The popup's parts: its header, the card of `popup_card` or the built-in detail, then its buttons: Turn off / Turn on
+  // when the device has a switch, History and More info.
   _popParts(m, t) {
     const { item, rank } = t;
     const share = m.total?.kwh > 0 ? item.kwh / m.total.kwh : 0;
@@ -926,7 +941,9 @@ class EnergyRankingCard extends RcCard {
     const head = `<span class="ri" style="--t:${item.color}">${icon(rcEsc(item.icon))}</span>
       <div class="tt"><div class="title">${rcEsc(item.name)}</div><div class="subt">${rcEsc(sub)}</div></div>
       <button class="x" data-close title="${rcEsc(this._t("close"))}" aria-label="${rcEsc(this._t("close"))}">${icon("mdi:close")}</button>`;
-    const acts = `<button class="act" data-act="history">${icon("mdi:history")}${rcEsc(this._t("history"))}</button>${
+    const sw = this._popSwitch(t);
+    const power = sw ? `<button class="act sw" data-act="switch">${icon("mdi:power")}${rcEsc(this._t(sw.on ? "turn_off" : "turn_on"))}</button>` : "";
+    const acts = `${power}<button class="act" data-act="history">${icon("mdi:history")}${rcEsc(this._t("history"))}</button>${
       t.rest ? "" : `<button class="act" data-act="more">${icon("mdi:information-outline")}${rcEsc(this._t("more_info"))}</button>`
     }`;
     const body = this._embedMode && !t.rest ? '<div class="embed"></div>' : this._popDetail(m, t, share);
@@ -1132,6 +1149,7 @@ class EnergyRankingCard extends RcCard {
     .act { gap: 6px; min-height: 30px; padding: 4px 12px; border-radius: 18px; font-size: 13px; font-weight: 500;
            color: var(--primary-text-color); border: 1px solid color-mix(in srgb, var(--primary-text-color, #212121) 18%, transparent); }
     .act ha-icon { --mdc-icon-size: 15px; color: #c77700; }
+    .act.sw { margin-right: auto; }
     .act:hover { background: color-mix(in srgb, #c77700 8%, transparent); border-color: color-mix(in srgb, #c77700 40%, transparent); }
     @container (max-width: 340px) { .ptile { padding: 6px 7px; } .ptile .v { font-size: 13.5px; } }
     @container (max-width: 340px) {

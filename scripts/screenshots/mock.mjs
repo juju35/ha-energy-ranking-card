@@ -71,9 +71,10 @@ const SCENES = {
       "sensor.desk_pc_energy": 142,
     },
   },
-  // The water heater's detail popup (#12): its own kWh for today, this week and this month.
+  // The water heater's detail popup (#12): its own kWh for today, this week and this month; its plug's switch (#24).
   detail: {
     period: "day",
+    plug: "sensor.water_heater_energy",
     specs: { ...DAY, "sensor.water_heater_energy": { day: [3.8, 3.4], week: [21.4, 24.0], month: [96.1, 94.0] } },
   },
   // A UPS powering a server, a switch and the access points (the Energy dashboard's upstream device).
@@ -178,6 +179,11 @@ export const setup = (s) => {
   }
   const rate = (id) => (v.power && id in v.power ? { stat_rate: powerOf(id) } : {});
   const entities = Object.fromEntries(Object.keys(NAMES).map((id) => [id, { entity_id: id, device_id: `dev_${id}` }]));
+  if (v.plug) {
+    const id = v.plug.replace(/^sensor\.(.*)_energy$/, "switch.$1");
+    states[id] = st(id, "on", { friendly_name: NAMES[v.plug], device_class: "outlet" });
+    entities[id] = { entity_id: id, device_id: `dev_${v.plug}` };
+  }
   const devices = Object.fromEntries(Object.entries(NAMES).map(([id, name]) => [`dev_${id}`, { name }]));
   return {
     hass: {

@@ -57,6 +57,8 @@ export default {
     share_home: "Quota del consumo della casa",
     history: "Cronologia",
     more_info: "Altre info",
+    turn_off: "Spegni",
+    turn_on: "Accendi",
     close: "Chiudi",
     ed_tap_action: "Tocco su un dispositivo",
     ed_tap_details: "Popup di dettaglio",
