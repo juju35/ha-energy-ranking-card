@@ -11,7 +11,10 @@ let harness;
 try {
   harness = await import("../scripts/screenshots/harness.mjs");
 } catch {}
-const browser = await harness?.launch().catch(() => null);
+const browser = await harness?.launch().catch((err) => {
+  if (process.env.CI) throw err;
+  return null;
+});
 
 test("writeIfChanged compares every channel of the decoded pixels", { skip: !browser && "no Chromium" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "rc-shots-"));
