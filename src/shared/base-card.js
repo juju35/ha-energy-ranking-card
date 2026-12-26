@@ -120,20 +120,33 @@ export class RcCard extends HTMLElement {
     return this._config?.layout === "tiles";
   }
 
+  // Writes the card, the same <ha-card> from one draw to the next: a new one stays empty until its own first render, a
+  // moment later, and measuring the status pill or giving the focus back in between would lay the page out without the
+  // card, which moves its scroll position.
+  _fill(className, html) {
+    // A card may paint into a part of its shadow root (`_paintTarget`), keeping what sits beside it across redraws.
+    const root = this._paintTarget?.() || this.shadowRoot;
+    const card = root.querySelector("ha-card");
+    if (!card) {
+      root.innerHTML = `<style>${RC_BASE_STYLES}${this.constructor.styles}</style><ha-card class="${className}">${html}</ha-card>`;
+      return;
+    }
+    card.className = className;
+    card.innerHTML = html;
+  }
+
   _paint(level, head, tiles, extraClass = "") {
     // The tile or control with the keyboard focus keeps it through the redraw (a toggle, a step or a two-tap
     // confirmation from the keyboard): tiles by their data-id, controls by their data-k.
     const active = this._byPointer ? null : this.shadowRoot.activeElement;
     const focused = active?.dataset?.id;
     const focusKey = active?.dataset?.k;
-    // A card may paint into a part of its shadow root (`_paintTarget`), keeping what sits beside it across redraws.
-    (this._paintTarget?.() || this.shadowRoot).innerHTML = `
-      <style>${RC_BASE_STYLES}${this.constructor.styles}</style>
-      <ha-card class="lvl-${level}${extraClass}${this._tiles() ? " layout-tiles" : ""}">
-        ${head}
+    this._fill(
+      `lvl-${level}${extraClass}${this._tiles() ? " layout-tiles" : ""}`,
+      `${head}
         ${tiles ? `<div class="grid" style="--cols:${this._cols()}">${tiles}</div>` : ""}
-        ${this._afterGrid()}
-      </ha-card>`;
+        ${this._afterGrid()}`,
+    );
     const root = this.shadowRoot;
     root.querySelector(".pill.action")?.addEventListener("click", (ev) => this._allOff(ev));
     if (this._config.navigation_path) rcBindNav(root.querySelector(".head"), this._config.navigation_path);
