@@ -10,7 +10,7 @@ import { pickerDefine } from "./card-picker.js";
 import { RC_VERSION } from "./core.js";
 import { rcOutside, rcUnzoom, rcZoomClick, rcZoomIcon, watchOutside } from "./overviews.js";
 import { rcBindNav, rcEsc, rcLang, rcMemo, rcMoreInfo, rcT } from "./helpers.js";
-import { RC_BASE_STYLES, RC_MINI_STYLES } from "./common-styles.js";
+import { RC_MINI_STYLES } from "./common-styles.js";
 
 export const rcMini = (Base, tag, styles, { alertsOnly = false } = {}) =>
   class extends Base {
@@ -71,10 +71,9 @@ export const rcMini = (Base, tag, styles, { alertsOnly = false } = {}) =>
       const st = allOff
         ? `<button class="st action" title="${rcEsc(this._t("turn_all_off"))}"><ha-icon icon="mdi:power"></ha-icon><span class="pt">${rcEsc(status)}</span></button>`
         : `<span class="st" title="${rcEsc(status)}"><span class="pt">${rcEsc(status)}</span></span>`;
-      this.shadowRoot.innerHTML = `
-        <style>${RC_BASE_STYLES}${this.constructor.styles}</style>
-        <ha-card class="lvl-${level}${cls}">
-          <div class="mini">
+      this._fill(
+        `lvl-${level}${cls}`,
+        `<div class="mini">
             <div class="badge" title="${rcEsc(status)}"><ha-icon icon="${rcEsc(icon)}"></ha-icon></div>
             <div class="body">
               <div class="head${nav ? " nav" : ""}"${nav ? ' role="link" tabindex="0"' : ""}>
@@ -83,8 +82,8 @@ export const rcMini = (Base, tag, styles, { alertsOnly = false } = {}) =>
               </div>
               <div class="rs">${chips}</div>
             </div>
-          </div>
-        </ha-card>`;
+          </div>`,
+      );
       const root = this.shadowRoot;
       if (nav) rcBindNav(root.querySelector(".head"), nav);
       root.querySelector(".st.action")?.addEventListener("click", (ev) => this._allOff(ev));

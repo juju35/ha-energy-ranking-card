@@ -38,9 +38,14 @@ const COMMON = {
 const haElements = (icons) => `
 const ICONS = ${JSON.stringify(icons)};
 customElements.define("ha-card", class extends HTMLElement {
-  constructor() {
-    super();
-    this.attachShadow({ mode: "open" }).innerHTML =
+  // Like Home Assistant's (Lit): its slot comes in a microtask, so that a layout forced before it finds no content.
+  connectedCallback() {
+    if (this.shadowRoot) return;
+    this.attachShadow({ mode: "open" });
+    queueMicrotask(() => this._draw());
+  }
+  _draw() {
+    this.shadowRoot.innerHTML =
       // Like Home Assistant's <ha-card>: the --ha-card-* variables win (the overviews' panel sets them for the room
       // cards it unfolds: no border, no background), the theme's colours otherwise.
       "<style>:host{display:block;background:var(--ha-card-background,var(--card-background-color));" +

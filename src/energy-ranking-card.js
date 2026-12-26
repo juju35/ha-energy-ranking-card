@@ -1313,11 +1313,8 @@ class EnergyRankingMiniCard extends rcMini(
     const c = this._config;
     // `illustration: false`: the plain mini card, like the full card's classic header.
     const banner = c.illustration !== false;
-    if (banner)
-      this.shadowRoot.innerHTML = `<style>${RC_BASE_STYLES}${this.constructor.styles}</style>
-      <ha-card class="lvl-${this._level(m)} bn${dark ? " dk" : ""}">${this._banner(m, line, this._status(m), true)}</ha-card>`;
+    if (banner) this._fill(`lvl-${this._level(m)} bn${dark ? " dk" : ""}`, this._banner(m, line, this._status(m), true));
     else this._paintMini({ level: this._level(m), icon: "mdi:flash", status: this._status(m), chips: line, cls: dark ? " dk" : "" });
-    this._box = null; // the full card's box went with it (_paintTarget)
     const root = this.shadowRoot;
     if (banner && c.navigation_path) rcBindNav(root.querySelector(".head"), c.navigation_path);
     if (this._tap() !== "none") for (const el of root.querySelectorAll(".evt[data-id]")) el.addEventListener("click", () => rcMoreInfo(this, el.dataset.id));

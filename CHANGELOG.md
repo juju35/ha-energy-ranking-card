@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.1 - 2026-12-26
+
+### Fixes
+- The dashboard no longer jumps back up when the card is drawn again.
+
 ## 1.8.0 - 2026-12-24
 
 ### Features
