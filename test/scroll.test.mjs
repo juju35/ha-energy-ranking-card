@@ -56,3 +56,52 @@ test("a redraw keeps the scroll position", { skip: !browser && "no Chromium or n
   }
   await page.close();
 });
+
+test("with the classic header, a page scrolled to its end stays there when the card is drawn", { skip: !browser && "no Chromium or no build" }, async () => {
+  const page = await harness.openServedPage(browser, { theme: "light", width: 460, script: mock.pageScript() });
+  await page.setViewportSize({ width: 500, height: 400 });
+  for (const tag of ["energy-ranking-card", "energy-ranking-mini-card"]) {
+    const { hass: data, config } = mock.setup({ scene: "day", config: {} });
+    const out = await page.evaluate(
+      async ({ tag, data, config }) => {
+        const frames = async (n) => {
+          while (n--) await new Promise(requestAnimationFrame);
+        };
+        document.scrollingElement.style.overflowAnchor = "none";
+        const root = document.getElementById("root");
+        const above = document.createElement("div");
+        above.style.height = "900px";
+        const hass = { ...data, callService: async () => {}, callWS: window.__ws };
+        // A title as long as the row puts the pill on a line of its own, which it leaves to be measured.
+        const moved = [];
+        for (const width of [300, 400]) {
+          for (const title of ["A quite long title", "A title that is really longer", "The longest title a card has ever had here"]) {
+            root.style.width = `${width}px`;
+            const el = document.createElement(tag);
+            el.setConfig({ type: `custom:${tag}`, ...config, illustration: false, title });
+            const update = (darkMode) => {
+              el.hass = { ...hass, themes: { darkMode } };
+            };
+            update(false);
+            root.replaceChildren(above, el);
+            await frames(4);
+            window.scrollTo(0, 1e6);
+            await frames(2);
+            const before = window.scrollY;
+            const look = (step) => window.scrollY < before && moved.push([step, width, title.length, before - window.scrollY]);
+            update(true);
+            look("drawn");
+            await frames(2);
+            el._fitPill();
+            look("measured");
+            if (el.style.minHeight) moved.push("height left");
+          }
+        }
+        return { moved, scrolled: window.scrollY > 0 };
+      },
+      { tag, data, config },
+    );
+    assert.deepEqual(out, { moved: [], scrolled: true }, tag);
+  }
+  await page.close();
+});
