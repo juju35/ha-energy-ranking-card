@@ -2,7 +2,7 @@
 // scrolled to its end, it stays there, although <ha-card> renders its slot after the card's own layout reads. Without the browser's scroll
 // anchoring, which hides the jump in Chromium.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { after, test } from "node:test";
 
 let harness;
@@ -43,9 +43,11 @@ test("a redraw keeps the scroll position", { skip: !browser && "no Chromium or n
         window.scrollTo(0, 1e6);
         await frames(2);
         const before = [window.scrollY, el.offsetHeight];
+        // Drawn again in place: the same node, without the mark that no markup has.
         const banner = el.shadowRoot.querySelector(".banner");
+        banner.setAttribute("data-was", "");
         update();
-        const redrawn = el.shadowRoot.querySelector(".banner") !== banner;
+        const redrawn = el.shadowRoot.querySelector(".banner") === banner && !banner.hasAttribute("data-was");
         await frames(4);
         return { redrawn, before, after: [window.scrollY, el.offsetHeight] };
       },
@@ -103,5 +105,34 @@ test("with the classic header, a page scrolled to its end stays there when the c
     );
     assert.deepEqual(out, { moved: [], scrolled: true }, tag);
   }
+  await page.close();
+});
+
+test("a drawing in place keeps the nodes and the focus, and binds each listener once", { skip: !browser && "no Chromium or no build" }, async () => {
+  const source = readFileSync(new URL("../src/shared/in-place-redraw.js", import.meta.url), "utf8");
+  const code = source.match(/\/\/ ── In-place redraw ──[\s\S]*?rcMorphChildren\(el, next\.content\);\n\};/)[0].replace(/^export /gm, "");
+  const page = await browser.newPage();
+  await page.addScriptTag({ content: `${code}\nwindow.rc = { rcMorph, rcOn };` });
+  const out = await page.evaluate(() => {
+    const { rcMorph, rcOn } = window.rc;
+    const card = document.body;
+    let taps = 0;
+    const draw = (rows) => {
+      rcMorph(card, rows.map(([id, text]) => `<button data-id="${id}">${text}</button>`).join(""));
+      for (const el of card.querySelectorAll("button:not([data-rc-own])")) rcOn(el, "click", () => (taps += 1));
+    };
+    draw([["a", 1], ["b", 2]]);
+    const b = card.querySelector('[data-id="b"]');
+    b.focus();
+    const own = document.createElement("button");
+    own.setAttribute("data-rc-own", "");
+    card.append(own);
+    draw([["a", 1], ["b", 3]]);
+    draw([["c", 0], ["a", 1], ["b", 4]]);
+    const focused = document.activeElement === b;
+    b.click();
+    return { taps, focused, kept: b.isConnected, own: own.isConnected, text: [...card.children].map((el) => el.textContent).join() };
+  });
+  assert.deepEqual(out, { taps: 1, focused: true, kept: true, own: true, text: "0,1,4," });
   await page.close();
 });

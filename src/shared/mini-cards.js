@@ -11,6 +11,7 @@ import { RC_VERSION } from "./core.js";
 import { rcOutside, rcUnzoom, rcZoomClick, rcZoomIcon, watchOutside } from "./overviews.js";
 import { rcBindNav, rcEsc, rcLang, rcMemo, rcMoreInfo, rcT } from "./helpers.js";
 import { RC_MINI_STYLES } from "./common-styles.js";
+import { rcOn, rcIsOwn } from "./in-place-redraw.js";
 
 export const rcMini = (Base, tag, styles, { alertsOnly = false } = {}) =>
   class extends Base {
@@ -86,19 +87,26 @@ export const rcMini = (Base, tag, styles, { alertsOnly = false } = {}) =>
       );
       const root = this.shadowRoot;
       if (nav) rcBindNav(root.querySelector(".head"), nav);
-      root.querySelector(".st.action")?.addEventListener("click", (ev) => this._allOff(ev));
-      for (const el of root.querySelectorAll(".r")) el.addEventListener("click", () => rcMoreInfo(this, el.dataset.id));
+      rcOn(root.querySelector(".st.action"), "click", (ev) => this._allOff(ev));
+      for (const el of root.querySelectorAll(".r")) rcOn(el, "click", () => rcMoreInfo(this, el.dataset.id));
     }
 
     // Zoom button at the end of the header, top right in both views, added once per render.
     // Its click is the overviews' (rcZoomClick): stop the tap on the title (navigation_path), toggle, keep the
     // keyboard focus (Enter / Space: no click count) on the button that replaced this one.
     _addZoom() {
-      const head = this._config.zoom && this.shadowRoot.querySelector(".head");
-      if (!head || head.querySelector(".zoom")) return;
+      const head = this.shadowRoot.querySelector(".head");
+      if (!head) return;
+      const title = this._config.zoom ? this._t(this._zoomed ? "zoom_out" : "zoom_in") : "";
+      // The button of the drawing before is still there (data-rc-own, see rcMorph): changed only with the view.
+      const old = head.querySelector(".zoom");
+      if (old && (!rcIsOwn(old) || old.title === title)) return;
+      old?.remove();
+      if (!title) return;
       const button = document.createElement("button");
       button.className = "zoom";
-      button.title = this._t(this._zoomed ? "zoom_out" : "zoom_in");
+      button.title = title;
+      button.setAttribute?.("data-rc-own", "");
       button.innerHTML = `<ha-icon icon="${rcZoomIcon(this)}"></ha-icon>`;
       button.addEventListener("click", (ev) => rcZoomClick(this, ev));
       head.appendChild(button);

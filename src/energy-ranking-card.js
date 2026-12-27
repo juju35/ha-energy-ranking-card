@@ -648,10 +648,10 @@ class EnergyRankingCard extends RcCard {
     const tap = this._tap();
     if (tap !== "none")
       for (const b of root.querySelectorAll(".row[data-id], .kid[data-id]") || [])
-        b.addEventListener("click", (ev) => (tap === "details" ? this._openPop({ id: b.dataset.id }, ev?.detail > 0) : rcMoreInfo(this, b.dataset.id)));
-    for (const b of root.querySelectorAll(".kid[data-rest]") || []) b.addEventListener("click", (ev) => this._openPop({ rest: b.dataset.rest }, ev?.detail > 0));
+        rcOn(b, "click", (ev) => (tap === "details" ? this._openPop({ id: b.dataset.id }, ev?.detail > 0) : rcMoreInfo(this, b.dataset.id)));
+    for (const b of root.querySelectorAll(".kid[data-rest]") || []) rcOn(b, "click", (ev) => this._openPop({ rest: b.dataset.rest }, ev?.detail > 0));
     for (const b of root.querySelectorAll(".tab[data-p]") || [])
-      b.addEventListener("click", (ev) => {
+      rcOn(b, "click", (ev) => {
         ev.stopPropagation();
         this._closePop();
         this._tab = b.dataset.p;
@@ -864,11 +864,11 @@ class EnergyRankingCard extends RcCard {
     const els = { pop: div("pop", { role: "dialog", "aria-modal": "true", tabindex: "-1" }), head: div("pop-h"), body: div("pop-b"), acts: div("acts") };
     const first = div("guard", { tabindex: "0" });
     const last = div("guard", { tabindex: "0" });
-    first.addEventListener("focus", () => [...els.acts.querySelectorAll("button")].at(-1)?.focus());
-    last.addEventListener("focus", () => els.head.querySelector(".x")?.focus());
+    rcOn(first, "focus", () => [...els.acts.querySelectorAll("button")].at(-1)?.focus());
+    rcOn(last, "focus", () => els.head.querySelector(".x")?.focus());
     for (const e of [first, els.head, els.body, els.acts, last]) els.pop.appendChild(e);
     // The dialog itself focused (opened by a pointer): Tab goes to ✕, Shift+Tab to the last button, not past a guard.
-    els.pop.addEventListener("keydown", (ev) => {
+    rcOn(els.pop, "keydown", (ev) => {
       if (ev.key !== "Tab" || ev.target !== els.pop) return;
       ev.preventDefault();
       (ev.shiftKey ? [...els.acts.querySelectorAll("button")].at(-1) : els.head.querySelector(".x"))?.focus();
@@ -876,9 +876,9 @@ class EnergyRankingCard extends RcCard {
     const layer = div("layer");
     layer.appendChild(div("scrim", { "data-close": "" }));
     layer.appendChild(els.pop);
-    layer.addEventListener("click", (ev) => this._popClick(ev));
+    rcOn(layer, "click", (ev) => this._popClick(ev));
     // Escape inside the popup closes it, and only it (not a dialog the card sits in, such as the card editor's).
-    layer.addEventListener("keydown", (ev) => {
+    rcOn(layer, "keydown", (ev) => {
       if (ev.key !== "Escape") return;
       ev.stopPropagation();
       this._closePop(true);
@@ -1328,7 +1328,7 @@ class EnergyRankingMiniCard extends rcMini(
     else this._paintMini({ level: this._level(m), icon: "mdi:flash", status: this._status(m), chips: line, cls: dark ? " dk" : "" });
     const root = this.shadowRoot;
     if (banner && c.navigation_path) rcBindNav(root.querySelector(".head"), c.navigation_path);
-    if (this._tap() !== "none") for (const el of root.querySelectorAll(".evt[data-id]")) el.addEventListener("click", () => rcMoreInfo(this, el.dataset.id));
+    if (this._tap() !== "none") for (const el of root.querySelectorAll(".evt[data-id]")) rcOn(el, "click", () => rcMoreInfo(this, el.dataset.id));
     this._fitPill();
   }
 }
