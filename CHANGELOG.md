@@ -4,7 +4,6 @@
 
 ### Fixes
 - With the classic header (`illustration: false`), a page scrolled to its end no longer moves up when the card is drawn again.
-- On the mini card, the status pill is placed with the zoom button counted in: it no longer changes place after a drawing.
 
 ## 1.8.1 - 2026-12-26
 
