@@ -1,5 +1,6 @@
 // ── Helpers ──────────────────────────────────────────────────────────────────
 import { RC_I18N } from "./i18n/tables.js";
+import { rcOn } from "./in-place-redraw.js";
 
 export const rcLang = (i18n, hass, config) => {
   // The full tag when the card has it (sr-Latn), else its base language (fr-FR → fr, pt-BR → pt), else English.
@@ -32,8 +33,8 @@ export const rcNavigate = (path) => {
 
 // Wires a card header to its `navigation_path`: click, and Enter on the header itself.
 export const rcBindNav = (head, path) => {
-  head.addEventListener("click", () => rcNavigate(path));
-  head.addEventListener("keydown", (ev) => {
+  rcOn(head, "click", () => rcNavigate(path));
+  rcOn(head, "keydown", (ev) => {
     if (ev.key === "Enter" && ev.target === head) rcNavigate(path);
   });
 };
