@@ -75,7 +75,7 @@ test("with the classic header, a page scrolled to its end stays there when the c
         // A title as long as the row puts the pill on a line of its own, which it leaves to be measured.
         const moved = [];
         for (const width of [300, 400]) {
-          for (const title of ["A quite long title", "A title that is really longer", "The longest title a card has ever had here"]) {
+          for (const title of [14, 18, 20, 22, 24, 26, 28, 30, 34, 42].map((n) => "A title that is really longer than any card is wide".slice(0, n))) {
             root.style.width = `${width}px`;
             const el = document.createElement(tag);
             el.setConfig({ type: `custom:${tag}`, ...config, illustration: false, title });
