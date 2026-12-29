@@ -21,8 +21,8 @@ after(() => browser?.close());
 test("a redraw keeps the scroll position", { skip: !browser && "no Chromium or no build" }, async () => {
   const page = await harness.openServedPage(browser, { theme: "light", width: 460, script: mock.pageScript() });
   await page.setViewportSize({ width: 500, height: 400 });
-  for (const tag of ["energy-ranking-card", "energy-ranking-mini-card"]) {
-    const { hass, config } = mock.setup({ scene: "day", config: {} });
+  for (const [tag, scene] of [["energy-ranking-card", "day"], ["energy-ranking-card", "solar"], ["energy-ranking-mini-card", "day"]]) {
+    const { hass, config } = mock.setup({ scene, config: {} });
     const out = await page.evaluate(
       async ({ tag, hass, config }) => {
         const frames = async (n) => {
@@ -49,12 +49,22 @@ test("a redraw keeps the scroll position", { skip: !browser && "no Chromium or n
         update();
         const redrawn = el.shadowRoot.querySelector(".banner") === banner && !banner.hasAttribute("data-was");
         await frames(4);
-        return { redrawn, before, after: [window.scrollY, el.offsetHeight] };
+        // The same data again: nothing is written.
+        let idle = 0;
+        const seen = new MutationObserver((list) => (idle += list.length));
+        seen.observe(el.shadowRoot, { subtree: true, childList: true, attributes: true, characterData: true });
+        for (let i = 0; i < 5; i++) {
+          el.hass = { ...el._hass };
+          await frames(1);
+        }
+        seen.disconnect();
+        return { redrawn, idle, before, after: [window.scrollY, el.offsetHeight] };
       },
       { tag, hass, config },
     );
     assert.ok(out.redrawn && out.before[0] > 0, `${tag}: drawn again, on a scrolled page`);
-    assert.deepEqual(out.after, out.before, tag);
+    assert.deepEqual(out.after, out.before, `${tag}, ${scene}`);
+    assert.equal(out.idle, 0, `${tag}, ${scene}: no redraw without a change`);
   }
   await page.close();
 });

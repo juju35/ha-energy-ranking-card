@@ -16,6 +16,8 @@ const SHOTS = [
   ["er-narrow", "energy-ranking-card", { scene: "day", width: 300 }],
   ["er-classic", "energy-ranking-card", { scene: "day", config: { illustration: false } }],
   ["er-upstream", "energy-ranking-card", { scene: "upstream" }],
+  // Solar panels (#34): the solar share of each device, its cost less the sun (`cost_basis: solar`).
+  ["er-solar", "energy-ranking-card", { scene: "solar", config: { cost_basis: "solar" } }],
   // The detail popup of the device in the lead (#12), opened by a tap on its row, with its Turn off button (#24).
   ["er-detail", "energy-ranking-card", { scene: "detail", open: '.row[data-id="sensor.water_heater_energy"]' }],
   ["er-mini-day", "energy-ranking-mini-card", { scene: "day" }],

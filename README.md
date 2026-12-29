@@ -149,12 +149,14 @@ type: custom:energy-ranking-mini-card
 | `switches` | map | the device's own switch | Both (YAML only): what the popup's Turn off / Turn on button acts on — energy sensor → `switch` (or `light`, `input_boolean`…), `false` for no button on that device; `switches: false` removes the button everywhere — see [Device detail](#device-detail) |
 | `price` | number | the Energy dashboard's price | Both: a fixed price per kWh |
 | `price_entity` | string | | Both: a price entity (sensor, `input_number`, `number`); with its statistics, each hour at its own price |
-| `cost_basis` | string | `consumption` | Both: the total cost — `consumption`, the home's consumption at the grid price (the devices with their own price at theirs), or `grid`, what the grid import costs (the bill; no cost on the *Other* line then) |
+| `cost_basis` | string | `consumption` | Both: the total cost — `consumption`, the home's consumption at the grid price (the devices with their own price at theirs); `solar`, the same with what the sun and the battery supplied for free, on each device too — see [Solar share](#solar-share); or `grid`, what the grid import costs (the bill; no cost on the *Other* line then) |
 | `device_prices` | map | | Both (YAML only): a price of their own for some devices — energy sensor → price per kWh or price entity; a downstream device takes its upstream device's price, the others keep the main one |
 | `currency` | string | Home Assistant's | Both: the currency of the costs (`EUR`, `USD`…) |
 | `show_tabs` | boolean | `true` | Both: the Now / Day / Week / Month / Year tabs (Now only when a device has a power sensor) |
 | `show_other` | boolean | `true` | Both: the *Other and unmeasured* line |
 | `show_cost` | boolean | `true` | Both: the costs |
+| `show_solar` | boolean | `true` | Both: the solar share of each device, with solar panels or a battery in the Energy dashboard — see [Solar share](#solar-share) |
+| `solar_after_home` | list | | Both (YAML only): the energy sensors of the devices the sun reaches only once the rest of the home is served (two meters in a row) — see [Solar share](#solar-share) |
 | `hide_upstream` | boolean | `false` | Both: leave out the upstream devices (a UPS…) and rank what they power on their own, like the Energy dashboard's `hide_compound_stats`; without it, what they power hangs under them |
 | `illustration` | boolean | `true` | Both: the illustrated header (`false`: the classic header) |
 | `illustration_theme` | string | `auto` | Both: `auto` (follows the Home Assistant theme: night with a dark theme, day with a light theme), `day` or `night` |
@@ -189,6 +191,27 @@ The Energy dashboard lets a device sit inside another (*Upstream device*, `inclu
 | Light | Dark |
 |---|---|
 | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-upstream.png" alt="Upstream device and what it powers" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-upstream-dark.png" alt="Upstream device and what it powers, dark" width="400"> |
+
+### Solar share
+
+With solar panels or a battery in the Energy dashboard, each device tells the part of its consumption the grid did not supply (☀ 42%): the hours it ran, against what the home bought in those same hours. The day, the week and the month are worked out hour by hour, the year day by day (so it flatters a device that runs at night). The *Now* tab, `entities` and `total_entity` have no solar share. `show_solar: false` hides it.
+
+The costs stay at the grid price unless `cost_basis: solar` counts that part for free, on each device, in its detail popup and in the total, which is then what the home bought. A device in `device_prices` keeps its own price for what it buys.
+
+With two meters in a row, the sun serves the home first and only what is left reaches the devices behind the second meter: list them in `solar_after_home` (what hangs under them follows).
+
+```yaml
+type: custom:energy-ranking-card
+cost_basis: solar
+device_prices:
+  sensor.heat_pump_energy: 0.22
+solar_after_home:
+  - sensor.heat_pump_energy
+```
+
+| Light | Dark |
+|---|---|
+| <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-solar.png" alt="Solar share of each device" width="400"> | <img src="https://raw.githubusercontent.com/juju35/ha-energy-ranking-card/main/screenshots/er-solar-dark.png" alt="Solar share of each device, dark" width="400"> |
 
 ### Device detail
 
@@ -266,7 +289,8 @@ popup_cards:
 - **Statistics**: Home Assistant's long-term statistics (`recorder/statistics_during_period`), hourly, in kWh, from the start of the previous period to now — asked for once the card is on screen, again every 5 minutes and at once for another tab
 - **Periods**: today from midnight, this week from its first day (Home Assistant's first weekday setting, Monday otherwise), this month from the 1st, this year from 1 January — or, with `period_mode: rolling`, the last 7, 30 and 365 days from midnight; days start at midnight in Home Assistant's time zone (the browser's if your profile asks for it), as on the Energy dashboard. The year is read from daily statistics, except today and the same day last year, read hour by hour so that both years stop at the same time of day; its whole days are priced at each day's mean price (a price entity's statistics), not hour by hour. The trend compares with the same stretch of the period before (yesterday up to the same hour, and so on), cut at the previous month's end
 - **Trend**: more than 5 % up is *up*, more than 5 % down is *down*, in between *stable*; a device with nothing before is *new*
-- **Cost**: each hour's kWh at that hour's price — the mean of the price entity's statistics, else the last one known, else its state or the fixed price; a price in €/MWh is divided by 1000, in cents by 100. A device listed in `device_prices` (or hanging under one) is priced at its own price; an upstream device counts each downstream device at the downstream device's price, so its *Rest of…* line keeps the upstream price, and the total cost counts them at theirs. The total cost values the home's consumption at the grid price, self-consumed solar included; `cost_basis: grid` shows what the grid import costs instead
+- **Cost**: each hour's kWh at that hour's price — the mean of the price entity's statistics, else the last one known, else its state or the fixed price; a price in €/MWh is divided by 1000, in cents by 100. A device listed in `device_prices` (or hanging under one) is priced at its own price; an upstream device counts each downstream device at the downstream device's price, so its *Rest of…* line keeps the upstream price, and the total cost counts them at theirs. The total cost values the home's consumption at the grid price, self-consumed solar included; `cost_basis: solar` leaves out what the sun and the battery supplied, `cost_basis: grid` shows what the grid import costs instead
+- **Solar share**: hour by hour, the home's consumption minus the grid import, over the home's consumption; each device gets that share of its kWh of the hour. A battery counts as solar, whatever charged it
 - **Total and subtitle**: the period, the home's consumption and its cost. The consumption is counted as on the Energy dashboard — grid import, plus solar production and battery discharge, minus grid export and battery charge, hour by hour — or read from `total_entity`; never less than the devices that no other listed device counts (the total when there is no grid meter)
 - **Other and unmeasured**: the total minus the devices listed; never below zero
 - **Header icon**: in the status colour — amber when the total is up, green when it is down, blue when stable, grey with no data

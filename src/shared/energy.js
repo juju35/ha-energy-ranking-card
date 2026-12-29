@@ -117,7 +117,7 @@ export const erYearRows = (daily, hourly, range) => [
 // The sensors and the price of the Energy dashboard's settings (energy/get_prefs): its individual devices, the grid
 // import statistics (the old `flow_from` list or the newer single source), the grid's price, and what the home's
 // consumption is made of, as the Energy dashboard counts it (#10): `plus` (grid import, solar production, battery
-// discharge) and `minus` (grid export, battery charge).
+// discharge) and `minus` (grid export, battery charge). `solar`: whether something else than the grid supplies it (#34).
 export const erFromPrefs = (prefs) => {
   const devices = (prefs?.device_consumption || [])
     .filter((d) => d?.stat_consumption)
@@ -128,12 +128,14 @@ export const erFromPrefs = (prefs) => {
   const minus = [];
   const add = (list, id) => id && !list.includes(id) && list.push(id);
   let price = null;
+  let solar = false;
   for (const src of prefs?.energy_sources || []) {
     if (src?.type === "solar") add(plus, src.stat_energy_from);
     if (src?.type === "battery") {
       add(plus, src.stat_energy_from);
       add(minus, src.stat_energy_to);
     }
+    if (src?.stat_energy_from && (src.type === "solar" || src.type === "battery")) solar = true;
     if (src?.type !== "grid") continue;
     for (const f of [...(src.flow_to || []), src]) add(minus, f?.stat_energy_to);
     for (const f of [...(src.flow_from || []), src]) {
@@ -144,7 +146,7 @@ export const erFromPrefs = (prefs) => {
       else if (Number.isFinite(f?.number_energy_price)) price = { value: f.number_energy_price };
     }
   }
-  return { devices, grid, price, plus, minus };
+  return { devices, grid, price, plus, minus, solar };
 };
 
 // The home's consumption hour by hour (or day by day): the rows of the `plus` statistics minus those of `minus`, start
@@ -210,7 +212,7 @@ export const erTariff = (stat, parentOf, own, main) => {
 };
 
 // A device's cost over [from, to) with each downstream device at its own price (#10): its kWh at its price (`pricingFor`,
-// id → { prices, fixed }), plus, for each direct downstream device, that device's cost (the same way) minus the same
+// id → { prices, fixed, sun }), plus, for each direct downstream device, that device's cost (the same way) minus the same
 // kWh at the upstream price — nothing when they share a price. Null without a price; never below zero.
 export const erSettled = (stat, stats, from, to, kidsOf, pricingFor) => {
   const at = pricingFor(stat);
@@ -241,6 +243,29 @@ export const erRestRows = (stats, stat, kidsOf) => {
   const rest = erAddRows(new Map(), stats?.[stat]);
   for (const [t, v] of under(stat, -1)) rest.set(t, (rest.get(t) || 0) + v);
   return erRowsOf(rest);
+};
+
+// The part of the home's consumption the grid did not supply (the sun, the battery), hour by hour, from 0 to 1 (#34):
+// `home` for the whole home, `first` for what is served first, `last` for the devices of `after` (a list of energy
+// sensors: a second meter in a row, which the sun reaches once the home is served). `of` gives a device's, which is
+// that of its closest upstream device in `after`, itself included.
+export const erSun = (stats, { plus, minus, grid }, after, parentOf) => {
+  const set = new Set(after);
+  const isLast = (id) => set.has(id) || erHasAncestor(id, set, parentOf);
+  const last = new Map();
+  for (const id of set) if (!erHasAncestor(id, set, parentOf)) erAddRows(last, stats?.[id]);
+  const bought = erAddRows(new Map(), erBalance(stats, grid, []));
+  const sun = { home: new Map(), first: new Map(), last: new Map() };
+  for (const { start, change: all } of erBalance(stats, plus, minus)) {
+    if (!(all > 0)) continue;
+    const own = Math.max(0, all - (bought.get(start) || 0));
+    const late = Math.min(all, Math.max(0, last.get(start) || 0));
+    const first = all - late;
+    sun.home.set(start, own / all);
+    sun.first.set(start, first > 0 ? Math.min(1, own / first) : 0);
+    sun.last.set(start, late > 0 ? Math.max(0, own - first) / late : 0);
+  }
+  return { home: sun.home, of: (id) => (isLast(id) ? sun.last : sun.first) };
 };
 
 // The closest ancestor of `stat` found in `among` (a Set), or null.
@@ -287,8 +312,9 @@ export const erSum = (rows, from, to) => {
 };
 
 // The cost of `rows` over [from, to): each hour at the price of that hour (the mean of the price statistics, `prices`,
-// a Map start → price), else the last price known before it, else `fixed`. Null with no price at all.
-export const erCost = (rows, from, to, { prices, fixed } = {}) => {
+// a Map start → price), else the last price known before it, else `fixed`. Null with no price at all. `sun` (a Map
+// start → share, erSun): that part of each hour costs nothing.
+export const erCost = (rows, from, to, { prices, fixed, sun } = {}) => {
   const hasPrices = prices && prices.size > 0;
   if (!hasPrices && !Number.isFinite(fixed)) return null;
   const starts = hasPrices ? [...prices.keys()].sort((a, b) => a - b) : [];
@@ -298,7 +324,7 @@ export const erCost = (rows, from, to, { prices, fixed } = {}) => {
   for (const r of [...(rows || [])].sort((a, b) => a.start - b.start)) {
     while (i < starts.length && starts[i] <= r.start) last = prices.get(starts[i++]);
     if (r.start < from || r.start >= to || !Number.isFinite(r.change) || r.change <= 0) continue;
-    if (Number.isFinite(last)) cost += r.change * last;
+    if (Number.isFinite(last)) cost += r.change * last * (1 - (sun?.get(r.start) || 0));
   }
   return cost;
 };

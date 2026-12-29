@@ -57,6 +57,12 @@ const SCENES = {
       "sensor.grid_import": [318.0, 312.5],
     },
   },
+  // Solar panels (#34): the water heater runs at noon, the others as the day goes.
+  solar: {
+    period: "day",
+    solar: true,
+    specs: { ...DAY, "sensor.grid_import": [7.4, 7.9], "sensor.solar_production": [9.6, 7.4], "sensor.grid_export": [2.8, 2.6] },
+  },
   none: { period: "day", specs: {} },
   // The Now tab (#15): each device's power sensor (W), given by the Energy dashboard (`stat_rate`); no statistics.
   now: {
@@ -121,13 +127,17 @@ export const pageScript = () => `(() => {
     return new R(d.getFullYear(), d.getMonth(), 1).getTime();
   };
   const PROFILE = [3, 2, 2, 2, 2, 3, 8, 12, 9, 5, 4, 4, 5, 4, 4, 4, 5, 8, 11, 12, 10, 7, 5, 4];
-  const weight = (t) => PROFILE[new R(t).getHours()];
+  // The sun and what follows it (the panels, their export, a water heater run at noon), and the grid at night.
+  const SUN = [0, 0, 0, 0, 0, 0, 0, 0, 1, 4, 8, 11, 12, 11, 8, 4, 1, 0, 0, 0, 0, 0, 0, 0];
+  const NIGHT = [6, 5, 5, 5, 5, 6, 12, 14, 9, 3, 1, 0, 0, 1, 2, 5, 8, 12, 14, 14, 12, 9, 7, 6];
+  const PROFILES = { "sensor.solar_production": SUN, "sensor.grid_export": SUN, "sensor.water_heater_energy": SUN, "sensor.grid_import": NIGHT };
+  const weight = (t, id) => (PROFILES[id] || PROFILE)[new R(t).getHours()];
   // \`total\` over [from, upTo), the hours on to \`to\` at the same pace.
-  const spread = (from, to, total, upTo = to) => {
+  const spread = (from, to, total, upTo = to, id = null) => {
     const n = Math.max(1, Math.round((to - from) / H));
     const hours = Array.from({ length: n }, (_, i) => from + i * H);
-    const sum = hours.filter((t) => t < upTo).reduce((s, t) => s + weight(t), 0) || 1;
-    return hours.map((t) => ({ start: t, end: t + H, change: (total * weight(t)) / sum }));
+    const sum = hours.filter((t) => t < upTo).reduce((s, t) => s + weight(t, id), 0) || 1;
+    return hours.map((t) => ({ start: t, end: t + H, change: (total * weight(t, id)) / sum }));
   };
   // A device with one pair per period, asked for from last month's start (the detail popup's single request): the
   // stretches laid end to end — last month, this month to last week, last week, this week to yesterday, yesterday,
@@ -172,7 +182,7 @@ export const pageScript = () => `(() => {
         continue;
       }
       const s = Array.isArray(v) ? v : v?.[kindOf(from, to)];
-      if (s) out[id] = [...spread(from, start, s[1], prevEnd), ...spread(start, to, s[0])];
+      if (s) out[id] = [...spread(from, start, s[1], prevEnd, this.__solar && id), ...spread(start, to, s[0], to, this.__solar && id)];
     }
     return out;
   };
@@ -203,12 +213,13 @@ export const setup = (s) => {
       devices,
       states,
       __prefs: {
-        energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_import", number_energy_price: 0.1952 }], flow_to: [] }],
+        energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_import", number_energy_price: 0.1952 }], flow_to: v.solar ? [{ stat_energy_to: "sensor.grid_export" }] : [] }, ...(v.solar ? [{ type: "solar", stat_energy_from: "sensor.solar_production" }] : [])],
         device_consumption: v.devices
           ? v.devices.map(([stat_consumption, included_in_stat]) => ({ stat_consumption, ...(included_in_stat ? { included_in_stat } : {}) }))
           : Object.keys(NAMES).slice(0, 6).map((stat_consumption) => ({ stat_consumption, ...rate(stat_consumption) })),
       },
       __specs: v.specs,
+      __solar: !!v.solar,
     },
     config: { period: v.period, ...s.config },
     open: s.open,
