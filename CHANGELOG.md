@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.0 - 2026-12-29
+
+### Features
+- **Solar share** of each device, beside its cost, with solar panels or a battery in the Energy dashboard; `show_solar: false` hides it (#34).
+- `cost_basis: solar`: what the sun and the battery supplied costs nothing, on each device, in its detail popup and in the total (#34). The default does not change.
+- `solar_after_home`: with two meters in a row, the devices the sun reaches only once the rest of the home is served (#34).
+
 ## 1.8.2 - 2026-12-27
 
 ### Fixes

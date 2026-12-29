@@ -88,10 +88,11 @@ test("the Energy dashboard: devices, grid import, price and the home's consumpti
     price: { entity: "sensor.price" },
     plus: ["sensor.a", "sensor.b", "sensor.pv", "sensor.bat_out"],
     minus: ["sensor.out", "sensor.bat_in"],
+    solar: true,
   });
   const neu = er.erFromPrefs({ energy_sources: [{ type: "grid", stat_energy_from: "sensor.c", stat_energy_to: "sensor.d", number_energy_price: 0.2 }] });
-  assert.deepEqual(json(neu), { devices: [], grid: ["sensor.c"], price: { value: 0.2 }, plus: ["sensor.c"], minus: ["sensor.d"] });
-  assert.deepEqual(json(er.erFromPrefs(null)), { devices: [], grid: [], price: null, plus: [], minus: [] });
+  assert.deepEqual(json(neu), { devices: [], grid: ["sensor.c"], price: { value: 0.2 }, plus: ["sensor.c"], minus: ["sensor.d"], solar: false });
+  assert.deepEqual(json(er.erFromPrefs(null)), { devices: [], grid: [], price: null, plus: [], minus: [], solar: false });
 });
 
 test("the home's consumption: imports and production minus exports and charge, hour by hour, never below zero", () => {
@@ -489,6 +490,93 @@ test("cost_basis: grid — the total cost is the grid import's (the bill), with 
   const used = (await make("energy-ranking-card", {}, makeHass({ prefs, specs })))._items;
   assert.equal(used.total.cost.toFixed(2), "3.00");
   assert.equal(used.other.cost.toFixed(2), "1.20");
+});
+
+const SOLAR_PREFS = {
+  energy_sources: [
+    { type: "grid", flow_from: [{ stat_energy_from: "sensor.grid_in", number_energy_price: 0.3 }], flow_to: [{ stat_energy_to: "sensor.grid_out" }] },
+    { type: "solar", stat_energy_from: "sensor.pv" },
+  ],
+  device_consumption: [
+    { stat_consumption: "sensor.panel", name: "Panel" },
+    { stat_consumption: "sensor.fridge", name: "Fridge", included_in_stat: "sensor.panel" },
+    { stat_consumption: "sensor.heat_pump", name: "Heat pump" },
+  ],
+};
+// Two hours of today: in the sun (6 kWh used, 1 bought), then at night (4 kWh used, all bought). The fridge runs in both,
+// the heat pump too.
+const rowsOf = (sunny, dark) => ({ rows: [{ start: at(11, 27, 12), change: sunny }, { start: at(11, 27, 13), change: dark }] });
+const SOLAR_SPECS = {
+  "sensor.grid_in": rowsOf(1, 4),
+  "sensor.grid_out": rowsOf(2, 0),
+  "sensor.pv": rowsOf(7, 0),
+  "sensor.panel": rowsOf(3, 1),
+  "sensor.fridge": rowsOf(1, 1),
+  "sensor.heat_pump": rowsOf(2, 2),
+};
+const byId = (m, id) => m.pool.find((i) => i.id === `sensor.${id}`);
+const pct = (m, id) => Math.round(byId(m, id).solar * 1000) / 10;
+
+test("the solar share of each device, hour by hour (#34)", async () => {
+  const card = await make("energy-ranking-card", {}, makeHass({ prefs: SOLAR_PREFS, specs: SOLAR_SPECS }));
+  const m = card._items;
+  // 5/6 of the sunny hour, nothing of the dark one: 3 of the panel's 4 kWh, 1 of the fridge's 2 and 2 of the heat pump's 4.
+  assert.equal(pct(m, "panel"), 62.5);
+  assert.equal(pct(m, "fridge"), 41.7);
+  assert.equal(pct(m, "heat_pump"), 41.7);
+  assert.match(painted(card), /class="sun" title="63% solar".*?63%<\/span>/s);
+  assert.equal(painted(card).match(/class="sun"/g).length, 3, "none on the Rest of and Other lines");
+  // The costs stay as they were
+  assert.equal(byId(m, "heat_pump").cost.toFixed(2), "1.20");
+  assert.equal(m.total.cost.toFixed(2), "3.00");
+  // Off with show_solar: false, without solar panels or a battery, and with total_entity
+  const off = await make("energy-ranking-card", { show_solar: false }, makeHass({ prefs: SOLAR_PREFS, specs: SOLAR_SPECS }));
+  const none = await make("energy-ranking-card", {}, makeHass({ prefs: { ...SOLAR_PREFS, energy_sources: [SOLAR_PREFS.energy_sources[0]] }, specs: SOLAR_SPECS }));
+  const total = await make("energy-ranking-card", { total_entity: "sensor.grid_in" }, makeHass({ prefs: SOLAR_PREFS, specs: SOLAR_SPECS }));
+  for (const c of [off, none, total]) assert.doesNotMatch(painted(c), /class="sun"/);
+});
+
+test("cost_basis: solar — what the sun supplied costs nothing, device prices kept, the total is the bill (#34)", async () => {
+  const hass = () => makeHass({ prefs: SOLAR_PREFS, specs: SOLAR_SPECS });
+  const card = await make("energy-ranking-card", { cost_basis: "solar" }, hass());
+  const m = card._items;
+  assert.equal(byId(m, "heat_pump").cost.toFixed(2), "0.70", "(2/6 + 2) x 0.30");
+  assert.equal(byId(m, "panel").cost.toFixed(2), "0.45");
+  assert.equal(m.total.cost.toFixed(2), "1.50", "5 kWh bought");
+  const covered = m.items.reduce((s, i) => s + i.cost, 0);
+  assert.equal((covered + m.other.cost).toFixed(2), "1.50");
+  // A price of its own: what it buys is at that price, and the total follows
+  const own = (await make("energy-ranking-card", { cost_basis: "solar", device_prices: { "sensor.heat_pump": 0.2 } }, hass()))._items;
+  assert.equal(byId(own, "heat_pump").cost.toFixed(3), "0.467");
+  assert.equal(own.total.cost.toFixed(3), "1.267");
+  // Without solar panels: as `consumption`
+  const plain = (await make("energy-ranking-card", { cost_basis: "solar" }))._items;
+  assert.equal(plain.total.cost.toFixed(2), "2.77");
+  // The detail popup prices its tiles the same way, and asks for the home's statistics to do so
+  card._openPop({ id: "sensor.heat_pump" });
+  for (let i = 0; i < 4; i++) await settle();
+  const asked = card._hass.ws.filter((w) => w.period === "hour").at(-1).statistic_ids;
+  assert.ok(asked.includes("sensor.pv") && asked.includes("sensor.grid_out"));
+  assert.equal(card._popPeriod("day", true).cost.toFixed(2), "0.70");
+  assert.equal(card._popPeriod("week", true).cost.toFixed(2), "0.70");
+});
+
+test("solar_after_home: the sun serves the home first, then these devices, at the same bill (#34)", async () => {
+  const m = (await make("energy-ranking-card", { cost_basis: "solar", solar_after_home: ["sensor.heat_pump", "sensor.unknown"] }, makeHass({ prefs: SOLAR_PREFS, specs: SOLAR_SPECS })))._items;
+  // The sunny hour: 5 kWh of sun, 4 for the home (all of it), 1 left for the heat pump's 2.
+  assert.equal(pct(m, "panel"), 75);
+  assert.equal(pct(m, "fridge"), 50);
+  assert.equal(pct(m, "heat_pump"), 25);
+  assert.equal(byId(m, "heat_pump").cost.toFixed(2), "0.90");
+  assert.equal(m.total.cost.toFixed(2), "1.50");
+  // A device under one of them is served as it is; its upstream device outside the list counts it at that share
+  const under = (await make("energy-ranking-card", { solar_after_home: ["sensor.fridge"] }, makeHass({ prefs: SOLAR_PREFS, specs: SOLAR_SPECS })))._items;
+  assert.equal(pct(under, "fridge"), 0);
+  assert.equal(pct(under, "panel"), 50);
+  assert.equal(pct(under, "heat_pump"), 50);
+  // Anything but a list is ignored
+  const bad = (await make("energy-ranking-card", { solar_after_home: "sensor.heat_pump" }, makeHass({ prefs: SOLAR_PREFS, specs: SOLAR_SPECS })))._items;
+  assert.equal(pct(bad, "heat_pump"), 41.7);
 });
 
 test("total_entity wins over the Energy dashboard's solar and grid export", async () => {

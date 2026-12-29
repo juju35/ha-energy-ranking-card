@@ -102,6 +102,7 @@ class EnergyRankingCard extends RcCard {
     show_tabs: true,
     show_other: true,
     show_cost: true,
+    show_solar: true,
     tap_action: "details",
   };
 
@@ -218,13 +219,14 @@ class EnergyRankingCard extends RcCard {
     const grid = c.total_entity ? [c.total_entity] : from.grid;
     const plus = c.total_entity ? [c.total_entity] : from.plus;
     const minus = c.total_entity ? [] : from.minus;
+    const solar = !c.total_entity && from.solar;
     const price = erPriceOf(c.price) || (c.price_entity ? { entity: c.price_entity } : from.price);
     const own = {};
     for (const [stat, p] of Object.entries(c.device_prices && typeof c.device_prices === "object" ? c.device_prices : {})) {
       const v = erPriceOf(p);
       if (v) own[stat] = v;
     }
-    return { devices, grid, plus, minus, price, own };
+    return { devices, grid, plus, minus, solar, price, own };
   }
 
   // The settings of the Energy dashboard, then the statistics of the period and of the one before it (hourly; daily for
@@ -315,6 +317,14 @@ class EnergyRankingCard extends RcCard {
     return erIntl(Intl.NumberFormat, this._lang(), { style: "percent", maximumFractionDigits: 0, signDisplay: sign ? "exceptZero" : "auto" }).format(p);
   }
 
+  // What the grid did not supply, hour by hour, from `stats` (erSun, #34); null without solar panels or a battery in the
+  // Energy dashboard.
+  _sun(src, stats, parentOf) {
+    if (!src.solar) return null;
+    const after = this._config.solar_after_home;
+    return erSun(stats, src, (Array.isArray(after) ? after : []).filter((id) => src.devices.some((d) => d.stat === id)), parentOf);
+  }
+
   // The ranking: each device's kWh, cost and trend over the period, the "other" line and the totals.
   _collect() {
     const c = this._config;
@@ -344,16 +354,27 @@ class EnergyRankingCard extends RcCard {
     // A device's own price (`device_prices`, #10): its own, else the closest upstream device's, else the grid's.
     const tariffOf = (id) => erTariff(id, parentOf, src.own, src.price);
     const pricings = new Map();
+    const sun = this._sun(src, stats, parentOf);
+    // `cost_basis: solar` (#34): what the sun and the battery supplied costs nothing.
+    const net = c.cost_basis === "solar" ? sun : null;
+    const netOf = (id, at) => (net ? { ...at, sun: net.of(id) } : at);
     const pricingFor = (id) => {
       const p = tariffOf(id);
       if (!pricings.has(p)) pricings.set(p, p === src.price ? pricing : pricingOf(p));
-      return pricings.get(p);
+      return netOf(id, pricings.get(p));
     };
     // What the detail popup needs to read its device's other periods the same way (#12).
-    this._ctx = { parentOf, kidsOf, tariffOf };
+    this._ctx = { parentOf, kidsOf, tariffOf, src, net: !!net };
     const all = src.devices.map((dev) => ({ ...this._device(dev), ...measureRows(stats[dev.stat] || [], pricingFor(dev.stat)) }));
     // An upstream device's cost counts each downstream device at the downstream device's own price (erSettled).
     if (show) for (const i of all) i.cost = erSettled(i.id, stats, range.start, range.end, kidsOf, pricingFor);
+    // The solar share of each device: its kWh less those the grid supplied (a price of 1 on them alone), each downstream
+    // device at its own share.
+    if (sun && c.show_solar !== false)
+      for (const i of all) {
+        const bought = erSettled(i.id, stats, range.start, range.end, kidsOf, (id) => ({ fixed: 1, sun: sun.of(id) }));
+        if (i.kwh > 0) i.solar = Math.min(1, Math.max(0, 1 - bought / i.kwh));
+      }
     const hide = c.hide_upstream === true;
     const ranked = this._ranked(all, upstream, null);
     const rows = this._ranked(all, upstream, parentOf);
@@ -377,12 +398,12 @@ class EnergyRankingCard extends RcCard {
     // The devices with a price of their own change the total cost by what they cost minus the same kWh at the main
     // price; with `cost_basis: grid`, the total cost is instead what the grid import costs (the bill).
     const delta = roots.reduce((d, i) => {
-      const atMain = erCost(stats[i.id] || [], range.start, range.end, pricing);
+      const atMain = erSettled(i.id, stats, range.start, range.end, kidsOf, (id) => netOf(id, pricing));
       return i.cost != null && atMain != null ? d + i.cost - atMain : d;
     }, 0);
     const billed = c.cost_basis === "grid";
     if (src.plus.length) {
-      const home = measureRows(erBalance(stats, src.plus, src.minus));
+      const home = measureRows(erBalance(stats, src.plus, src.minus), net ? { ...pricing, sun: net.home } : pricing);
       const bill = billed ? measureRows(erBalance(stats, src.grid, [])).cost : null;
       const cost = billed ? bill : home.cost != null ? home.cost + delta : null;
       total = {
@@ -577,7 +598,14 @@ class EnergyRankingCard extends RcCard {
     return `<div class="tabs">${tabs}${price ? `<span class="price">${rcEsc(price)}</span>` : ""}</div>`;
   }
 
-  // One device: its rank, icon, name and bar, its kWh, cost and trend.
+  // The solar share of a device, beside its cost ("☀ 42%", #34).
+  _solar(i) {
+    if (i.solar == null) return "";
+    const p = this._pct(i.solar, false);
+    return `<span class="sun" title="${rcEsc(this._t("solar_share", { p }))}"><ha-icon icon="mdi:white-balance-sunny"></ha-icon>${rcEsc(p)}</span>`;
+  }
+
+  // One device: its rank, icon, name and bar, its kWh, solar share, cost and trend.
   _row(i, rank, max) {
     const width = max > 0 ? Math.max(2, Math.round((i.kwh / max) * 100)) : 0;
     const dir = i.trend.dir;
@@ -588,7 +616,7 @@ class EnergyRankingCard extends RcCard {
       <span class="rk">${rank}</span>
       <span class="ri"><ha-icon icon="${rcEsc(i.icon)}"></ha-icon></span>
       <span class="rt"><span class="rn">${rcEsc(i.name)}</span><span class="bar"><span style="width:${width}%"></span></span></span>
-      <span class="rv"><span class="rkwh">${rcEsc(this._amount(i.kwh))}</span><span class="rc">${rcEsc(cost)}${arrow ? `<ha-icon class="tr tr-${dir}" icon="${arrow}"></ha-icon>` : ""}</span></span>
+      <span class="rv"><span class="rkwh">${rcEsc(this._amount(i.kwh))}</span><span class="rc">${this._solar(i)}${rcEsc(cost)}${arrow ? `<ha-icon class="tr tr-${dir}" icon="${arrow}"></ha-icon>` : ""}</span></span>
     </button>`;
   }
 
@@ -598,7 +626,7 @@ class EnergyRankingCard extends RcCard {
     const rows = parent.children.map((k) => {
       const width = parent.kwh > 0 ? Math.max(2, Math.round((k.kwh / parent.kwh) * 100)) : 0;
       const cost = k.cost != null ? this._money(k.cost) : "";
-      const value = `<span class="rv"><span class="rkwh">${rcEsc(this._amount(k.kwh))}</span><span class="rc">${rcEsc(cost)}</span></span>`;
+      const value = `<span class="rv"><span class="rkwh">${rcEsc(this._amount(k.kwh))}</span><span class="rc">${this._solar(k)}${rcEsc(cost)}</span></span>`;
       // The rest opens its own detail (the upstream device minus what hangs under it); no more-info: it has no entity.
       const label = `<span class="rn">${rcEsc(this._t("kid_rest", { name: k.name }))}</span>${value}`;
       if (k.rest) return this._tap() === "details" ? `<button class="kid rest" data-rest="${rcEsc(parent.id)}">${label}</button>` : `<div class="kid rest">${label}</div>`;
@@ -770,7 +798,9 @@ class EnergyRankingCard extends RcCard {
     const root = t.rest ? t.parent.id : t.item.id;
     const tree = [root, ...erDescendants(root, ctx.kidsOf)];
     const prices = [...new Set((t.rest ? [root] : tree).map((id) => ctx.tariffOf(id)?.entity).filter(Boolean))];
-    const ids = [...new Set([...tree, ...prices])];
+    // `cost_basis: solar`: with what tells the part of the sun, too.
+    const home = ctx.net ? [...ctx.src.plus, ...ctx.src.minus, ...ctx.src.devices.map((dev) => dev.stat)] : [];
+    const ids = [...new Set([...tree, ...prices, ...home])];
     const now = Date.now();
     const at = (p) => this._range(p, now);
     const ranges = { day: at("day"), week: at("week"), month: at("month"), year: at("year") };
@@ -796,7 +826,8 @@ class EnergyRankingCard extends RcCard {
     const rows = d.rest ? erRestRows(stats, d.root, ctx.kidsOf) : stats[d.root] || [];
     let cost = null;
     if (withCost && this._config.show_cost !== false) {
-      const pricingFor = (id) => this._pricing(ctx.tariffOf(id), stats);
+      const sun = ctx.net ? this._sun(ctx.src, stats, ctx.parentOf) : null;
+      const pricingFor = (id) => ({ ...this._pricing(ctx.tariffOf(id), stats), sun: sun?.of(id) });
       cost = d.rest ? erCost(rows, range.start, range.end, pricingFor(d.root)) : erSettled(d.root, stats, range.start, range.end, ctx.kidsOf, pricingFor);
     }
     return { range, rows, kwh: erSum(rows, range.start, range.end), cost };
@@ -1093,6 +1124,8 @@ class EnergyRankingCard extends RcCard {
     .rkwh { font-size: 13.5px; font-weight: 700; color: var(--primary-text-color); }
     .row.other .rkwh { font-weight: 600; color: var(--secondary-text-color); }
     .rc { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: var(--secondary-text-color); }
+    .sun { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; font-weight: 600; color: color-mix(in srgb, #2f9e44 75%, var(--primary-text-color, #212121)); }
+    .sun ha-icon { --mdc-icon-size: 12px; }
     /* Downstream devices: smaller, on a gold rail under their upstream row; the part nothing measures closes the group. */
     .kids { display: flex; flex-direction: column; gap: 2px; margin: -2px 0 2px 38px; padding-left: 12px;
             border-left: 2px solid color-mix(in srgb, #c77700 35%, transparent); }
@@ -1272,7 +1305,7 @@ const erSchema = (booleans) => (lang) => [
   { name: "currency", selector: { text: {} } },
   {
     name: "cost_basis",
-    selector: { select: { mode: "dropdown", options: ["consumption", "grid"].map((value) => ({ value, label: rcT(ER_I18N, lang, `ed_cost_basis_${value}`) })) } },
+    selector: { select: { mode: "dropdown", options: ["consumption", "solar", "grid"].map((value) => ({ value, label: rcT(ER_I18N, lang, `ed_cost_basis_${value}`) })) } },
   },
   ...rcBooleans(...booleans),
   {
@@ -1283,7 +1316,7 @@ const erSchema = (booleans) => (lang) => [
 ];
 
 const ER_HELPERS = ["title", "entities", "total_entity", "total_power_entity", "max_items", "price", "price_entity", "currency", "zoom", "language"];
-const ER_BOOLEANS = ["show_title", "show_subtitle", "show_tabs", "show_other", "show_cost", "hide_upstream", "illustration", "animations"];
+const ER_BOOLEANS = ["show_title", "show_subtitle", "show_tabs", "show_other", "show_cost", "show_solar", "hide_upstream", "illustration", "animations"];
 
 const EnergyRankingCardEditor = rcEditor({ card: EnergyRankingCard, helpers: ER_HELPERS, schema: erSchema(ER_BOOLEANS) });
 
