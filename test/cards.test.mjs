@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { H, makeHass, NOW, PREFS } from "./hass.mjs";
+import { H, makeHass, NOW, PREFS, st } from "./hass.mjs";
 import { fakeNode, load } from "./load.mjs";
 
 const er = load({ now: NOW });
@@ -89,10 +89,13 @@ test("the Energy dashboard: devices, grid import, price and the home's consumpti
     plus: ["sensor.a", "sensor.b", "sensor.pv", "sensor.bat_out"],
     minus: ["sensor.out", "sensor.bat_in"],
     solar: true,
+    panels: true,
+    charge: ["sensor.bat_in"],
+    discharge: ["sensor.bat_out"],
   });
   const neu = er.erFromPrefs({ energy_sources: [{ type: "grid", stat_energy_from: "sensor.c", stat_energy_to: "sensor.d", number_energy_price: 0.2 }] });
-  assert.deepEqual(json(neu), { devices: [], grid: ["sensor.c"], price: { value: 0.2 }, plus: ["sensor.c"], minus: ["sensor.d"], solar: false });
-  assert.deepEqual(json(er.erFromPrefs(null)), { devices: [], grid: [], price: null, plus: [], minus: [], solar: false });
+  assert.deepEqual(json(neu), { devices: [], grid: ["sensor.c"], price: { value: 0.2 }, plus: ["sensor.c"], minus: ["sensor.d"], solar: false, panels: false, charge: [], discharge: [] });
+  assert.deepEqual(json(er.erFromPrefs(null)), { devices: [], grid: [], price: null, plus: [], minus: [], solar: false, panels: false, charge: [], discharge: [] });
 });
 
 test("the home's consumption: imports and production minus exports and charge, hour by hour, never below zero", () => {
@@ -577,6 +580,112 @@ test("solar_after_home: the sun serves the home first, then these devices, at th
   // Anything but a list is ignored
   const bad = (await make("energy-ranking-card", { solar_after_home: "sensor.heat_pump" }, makeHass({ prefs: SOLAR_PREFS, specs: SOLAR_SPECS })))._items;
   assert.equal(pct(bad, "heat_pump"), 41.7);
+});
+
+// The hours of today: { hour: kWh }.
+const hoursOf = (o) => ({ rows: Object.entries(o).map(([h, change]) => ({ start: at(11, 27, Number(h)), change })) });
+const BATTERY = { type: "battery", stat_energy_from: "sensor.bat_out", stat_energy_to: "sensor.bat_in" };
+const oneDevice = (sources) => ({ energy_sources: sources, device_consumption: [{ stat_consumption: "sensor.heat_pump", name: "Heat pump" }] });
+
+test("a battery filled by the grid is not sun, and costs what filling it did (cost_basis: solar)", async () => {
+  const grid = SOLAR_PREFS.energy_sources[0];
+  // Filled at night (5 kWh at 0.30), used at noon: no sun at all
+  const night = { "sensor.grid_in": hoursOf({ 2: 5, 12: 0 }), "sensor.bat_in": hoursOf({ 2: 5 }), "sensor.bat_out": hoursOf({ 12: 5 }), "sensor.heat_pump": hoursOf({ 12: 5 }) };
+  for (const sources of [[grid, BATTERY], [grid, SOLAR_PREFS.energy_sources[1], BATTERY]]) {
+    const m = (await make("energy-ranking-card", { cost_basis: "solar" }, makeHass({ prefs: oneDevice(sources), specs: night })))._items;
+    assert.equal(pct(m, "heat_pump"), 0);
+    assert.equal(byId(m, "heat_pump").cost.toFixed(2), "1.50");
+    assert.equal(m.total.cost.toFixed(2), "1.50");
+  }
+  // At the price of the hours it was filled in, not of the hour it is used in, whatever the device's own price
+  const prices = { rows: [{ start: at(11, 27, 2), mean: 0.1 }, { start: at(11, 27, 12), mean: 0.4 }] };
+  const hourly = (await make("energy-ranking-card", { cost_basis: "solar", price_entity: "sensor.price", device_prices: { "sensor.heat_pump": 0.9 } }, makeHass({ prefs: oneDevice([grid, BATTERY]), specs: { ...night, "sensor.price": prices } })))._items;
+  assert.equal(byId(hourly, "heat_pump").cost.toFixed(2), "0.50");
+  // 1 kWh in 5 lost: the whole charge is still paid by what comes out
+  const lossy = { ...night, "sensor.bat_out": hoursOf({ 12: 4 }), "sensor.heat_pump": hoursOf({ 12: 4 }) };
+  assert.equal((await make("energy-ranking-card", { cost_basis: "solar" }, makeHass({ prefs: oneDevice([grid, BATTERY]), specs: lossy })))._items.total.cost.toFixed(2), "1.50");
+  // Half by the grid, half by the sun
+  const mixed = { "sensor.grid_in": hoursOf({ 2: 2, 11: 0, 13: 0 }), "sensor.pv": hoursOf({ 11: 2 }), "sensor.bat_in": hoursOf({ 2: 2, 11: 2 }), "sensor.bat_out": hoursOf({ 13: 4 }), "sensor.heat_pump": hoursOf({ 13: 4 }) };
+  const half = (await make("energy-ranking-card", { cost_basis: "solar" }, makeHass({ prefs: oneDevice([grid, SOLAR_PREFS.energy_sources[1], BATTERY]), specs: mixed })))._items;
+  assert.equal(pct(half, "heat_pump"), 50);
+  assert.equal(half.total.cost.toFixed(2), "0.60");
+  // Filled by the sun alone: free, as before
+  const sunny = { "sensor.pv": hoursOf({ 11: 4 }), "sensor.grid_in": hoursOf({ 11: 0, 13: 0 }), "sensor.bat_in": hoursOf({ 11: 4 }), "sensor.bat_out": hoursOf({ 13: 4 }), "sensor.heat_pump": hoursOf({ 13: 4 }) };
+  const free = (await make("energy-ranking-card", { cost_basis: "solar" }, makeHass({ prefs: oneDevice([grid, SOLAR_PREFS.energy_sources[1], BATTERY]), specs: sunny })))._items;
+  assert.equal(pct(free, "heat_pump"), 100);
+  assert.equal(free.total.cost, 0);
+});
+
+test("an hour the grid meter did not record is not taken for sun", async () => {
+  const specs = { "sensor.grid_in": hoursOf({ 12: 2 }), "sensor.pv": hoursOf({ 12: 0, 13: 0.5 }), "sensor.heat_pump": hoursOf({ 12: 1, 13: 3 }) };
+  const m = (await make("energy-ranking-card", { cost_basis: "solar" }, makeHass({ prefs: oneDevice(SOLAR_PREFS.energy_sources), specs })))._items;
+  assert.equal(pct(m, "heat_pump"), 0);
+  assert.equal(byId(m, "heat_pump").cost.toFixed(2), "1.20");
+  // No grid at all: the sun and the battery supply everything
+  const off = (await make("energy-ranking-card", {}, makeHass({ prefs: oneDevice([SOLAR_PREFS.energy_sources[1]]), specs })))._items;
+  assert.equal(pct(off, "heat_pump"), 75, "the hour the panels produced");
+});
+
+test("the ranking is worked out again only when something it is read from changed", async () => {
+  const hass = makeHass();
+  const card = await make("energy-ranking-card", { price_entity: "sensor.price" }, hass);
+  let runs = 0;
+  const ranking = card._ranking;
+  card._ranking = function (d) {
+    runs++;
+    return ranking.call(this, d);
+  };
+  const update = (states = {}, more = {}) => {
+    card.hass = { ...hass, ...more, states: { ...hass.states, ...states } };
+    return runs;
+  };
+  assert.equal(update(), 0);
+  assert.equal(update({ "light.kitchen": st("light.kitchen", "on") }), 0, "another entity");
+  assert.equal(update({ "sensor.oven_energy": { ...hass.states["sensor.oven_energy"], state: "101" } }), 0, "a meter's state: the statistics tell the kWh");
+  assert.equal(update({ "sensor.price": st("sensor.price", "0.5") }), 1);
+  assert.equal(card._items.price, 0.5);
+  assert.equal(update({ "sensor.price": st("sensor.price", "0.5") }, { devices: { ...hass.devices, "dev_sensor.oven_energy": { name: "Big oven" } } }), 2);
+  assert.ok(card._items.items.some((i) => i.name === "Big oven"));
+  card.setConfig({ type: "x", max_items: 1 });
+  assert.equal(card._items.items.length, 1);
+  for (let i = 0; i < 4; i++) await settle();
+  const at0 = runs;
+  await card._fetch();
+  assert.ok(runs > at0, "new statistics");
+});
+
+test("the Energy dashboard's settings are asked for again when they could not be read", async () => {
+  const hass = makeHass();
+  const { callWS } = hass;
+  let down = true;
+  hass.callWS = async (msg) => {
+    if (down && msg.type === "energy/get_prefs") throw new Error("starting");
+    return callWS(msg);
+  };
+  const card = await make("energy-ranking-card", {}, hass);
+  assert.equal(card._items.state, "nosource");
+  down = false;
+  card.hass = { ...hass };
+  await settle();
+  assert.equal(card._items.state, "nosource", "not at once: Home Assistant is starting");
+  card._data.at -= 16000;
+  card.hass = { ...hass };
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(card._items.state, "ok");
+});
+
+test("cost_basis: solar — the year of the detail popup is read day by day, as the Year tab is", async () => {
+  const card = await make("energy-ranking-card", { cost_basis: "solar" }, makeHass({ prefs: SOLAR_PREFS, specs: SOLAR_SPECS }));
+  card._openPop({ id: "sensor.heat_pump" });
+  for (let i = 0; i < 4; i++) await settle();
+  assert.ok(!card._hass.ws.some((w) => w.period === "month"));
+  assert.ok(card._hass.ws.some((w) => w.period === "day"));
+  const tile = card._popPeriod("year", true).cost;
+  card._closePop();
+  card._tab = "year";
+  card._render();
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(byId(card._items, "heat_pump").cost.toFixed(4), tile.toFixed(4));
 });
 
 test("total_entity wins over the Energy dashboard's solar and grid export", async () => {

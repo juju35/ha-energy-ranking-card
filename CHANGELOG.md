@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.1 - 2026-12-29
+
+### Fixes
+- A battery filled by the grid no longer counts as solar; with `cost_basis: solar`, what it gives back costs what filling it did, instead of nothing.
+- An hour the grid meter did not record is no longer taken for solar.
+- With `cost_basis: solar`, the year in the detail popup costs the same as on the Year tab.
+- When the Energy dashboard's settings cannot be read (Home Assistant starting), the card asks for them again after 15 seconds instead of staying on "no source" until the page is loaded again.
+
+### Performance
+- The ranking is worked out again only when its statistics, its settings, a price or a name changed, no longer at each update of Home Assistant.
+
 ## 1.9.0 - 2026-12-29
 
 ### Features
