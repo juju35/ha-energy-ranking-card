@@ -117,7 +117,8 @@ export const erYearRows = (daily, hourly, range) => [
 // The sensors and the price of the Energy dashboard's settings (energy/get_prefs): its individual devices, the grid
 // import statistics (the old `flow_from` list or the newer single source), the grid's price, and what the home's
 // consumption is made of, as the Energy dashboard counts it (#10): `plus` (grid import, solar production, battery
-// discharge) and `minus` (grid export, battery charge). `solar`: whether something else than the grid supplies it (#34).
+// discharge) and `minus` (grid export, battery charge). `solar`: whether something else than the grid supplies it (#34);
+// `panels`, whether that is the sun; `charge` and `discharge`, the batteries' statistics.
 export const erFromPrefs = (prefs) => {
   const devices = (prefs?.device_consumption || [])
     .filter((d) => d?.stat_consumption)
@@ -129,12 +130,18 @@ export const erFromPrefs = (prefs) => {
   const add = (list, id) => id && !list.includes(id) && list.push(id);
   let price = null;
   let solar = false;
+  let panels = false;
+  const charge = [];
+  const discharge = [];
   for (const src of prefs?.energy_sources || []) {
     if (src?.type === "solar") add(plus, src.stat_energy_from);
     if (src?.type === "battery") {
       add(plus, src.stat_energy_from);
       add(minus, src.stat_energy_to);
+      add(discharge, src.stat_energy_from);
+      add(charge, src.stat_energy_to);
     }
+    if (src?.type === "solar" && src.stat_energy_from) panels = true;
     if (src?.stat_energy_from && (src.type === "solar" || src.type === "battery")) solar = true;
     if (src?.type !== "grid") continue;
     for (const f of [...(src.flow_to || []), src]) add(minus, f?.stat_energy_to);
@@ -146,7 +153,7 @@ export const erFromPrefs = (prefs) => {
       else if (Number.isFinite(f?.number_energy_price)) price = { value: f.number_energy_price };
     }
   }
-  return { devices, grid, price, plus, minus, solar };
+  return { devices, grid, price, plus, minus, solar, panels, charge, discharge };
 };
 
 // The home's consumption hour by hour (or day by day): the rows of the `plus` statistics minus those of `minus`, start
@@ -245,25 +252,102 @@ export const erRestRows = (stats, stat, kidsOf) => {
   return erRowsOf(rest);
 };
 
-// The part of the home's consumption the grid did not supply (the sun, the battery), hour by hour, from 0 to 1 (#34):
-// `home` for the whole home, `first` for what is served first, `last` for the devices of `after` (a list of energy
-// sensors: a second meter in a row, which the sun reaches once the home is served). `of` gives a device's, which is
-// that of its closest upstream device in `after`, itself included.
-export const erSun = (stats, { plus, minus, grid }, after, parentOf) => {
+// The price of the hours asked for one after the other, in time order: that hour's (`prices`), else the last one known
+// before it, else `fixed`; undefined without any.
+export const erPriceReader = ({ prices, fixed } = {}) => {
+  const starts = prices?.size ? [...prices.keys()].sort((a, b) => a - b) : [];
+  let i = 0;
+  let last = fixed;
+  return (t) => {
+    while (i < starts.length && starts[i] <= t) last = prices.get(starts[i++]);
+    return Number.isFinite(last) ? last : undefined;
+  };
+};
+
+// The part of what goes in a battery that comes out, from its charge and discharge (Maps start → kWh, `starts` in time
+// order). What it still holds is not lost: read where the most had come out of what went in, once a third of the charge
+// is in, and never under ER_YIELD (a battery filled last night and barely used yet).
+const ER_YIELD = 0.8;
+const erYield = (into, from, starts) => {
+  const total = starts.reduce((s, t) => s + Math.max(0, into.get(t) || 0), 0);
+  let charged = 0;
+  let given = 0;
+  let best = ER_YIELD;
+  for (const t of starts) {
+    charged += Math.max(0, into.get(t) || 0);
+    if (charged > 0) given += Math.max(0, from.get(t) || 0);
+    if (charged > 0 && charged >= total / 3) best = Math.max(best, given / charged);
+  }
+  return Math.min(1, best);
+};
+
+// What the batteries hold, hour by hour: a Map start → { grid, price }, the part of what they give that came from the
+// grid (0 to 1) and what a kWh of it cost when it went in. What goes in comes from the grid for what the home imports
+// beyond its own use, as on the Energy dashboard — all of it without solar panels, or in an hour the grid meter did not
+// record. The losses are spread on what comes out. Before the first charge known, a battery holds sun, or grid energy in
+// a home without solar panels.
+const erStored = (stats, src, home, bought, pricing) => {
+  const sum = (ids) => (ids || []).reduce((by, id) => erAddRows(by, stats?.[id]), new Map());
+  const into = sum(src.charge);
+  const from = sum(src.discharge);
+  const starts = [...new Set([...into.keys(), ...from.keys()])].sort((a, b) => a - b);
+  const yields = erYield(into, from, starts);
+  const priceAt = erPriceReader(pricing);
+  const out = new Map();
+  let held = 0;
+  let grid = 0;
+  let paid = 0;
+  let last = { grid: src.panels ? 0 : 1 };
+  for (const t of starts) {
+    const charged = Math.max(0, into.get(t) || 0);
+    const given = Math.max(0, from.get(t) || 0);
+    const price = priceAt(t);
+    if (charged > 0) {
+      const allGrid = !src.panels || (src.grid.length > 0 && !bought.has(t));
+      const byGrid = allGrid ? charged : Math.min(charged, Math.max(0, (bought.get(t) || 0) - (home.get(t) || 0)));
+      held += charged * yields;
+      grid += byGrid * yields;
+      paid += byGrid * (price ?? 0);
+    }
+    if (held > 0.001) last = { grid: Math.min(1, grid / held), price: grid > 0 ? paid / grid : undefined };
+    if (given <= 0) continue;
+    out.set(t, { grid: last.grid, price: last.price ?? price });
+    const left = held > 0 ? Math.max(0, 1 - given / held) : 0;
+    held *= left;
+    grid *= left;
+    paid *= left;
+  }
+  return out;
+};
+
+// Where the home's consumption comes from, hour by hour (#34): a Map start → { sun, stored, price } — the parts (0 to 1)
+// the sun supplied, through a battery or not, and a battery filled by the grid (`price`: what a kWh of it cost then, at
+// `pricing`). The rest was bought in that hour; all of it in an hour the grid meter did not record.
+// `home` for the whole home; `of` gives a device's: what is served first, or last for the devices of `after` (a list of
+// energy sensors: a second meter in a row, which the sun reaches once the home is served) and what hangs under them.
+export const erSun = (stats, src, after, parentOf, pricing) => {
   const set = new Set(after);
   const isLast = (id) => set.has(id) || erHasAncestor(id, set, parentOf);
   const last = new Map();
   for (const id of set) if (!erHasAncestor(id, set, parentOf)) erAddRows(last, stats?.[id]);
-  const bought = erAddRows(new Map(), erBalance(stats, grid, []));
+  const bought = erAddRows(new Map(), erBalance(stats, src.grid, []));
+  const used = erAddRows(new Map(), erBalance(stats, src.plus, src.minus));
+  const stored = erStored(stats, src, used, bought, pricing);
+  const given = (src.discharge || []).reduce((by, id) => erAddRows(by, stats?.[id]), new Map());
   const sun = { home: new Map(), first: new Map(), last: new Map() };
-  for (const { start, change: all } of erBalance(stats, plus, minus)) {
+  for (const [start, all] of used) {
     if (!(all > 0)) continue;
-    const own = Math.max(0, all - (bought.get(start) || 0));
+    const known = !src.grid.length || bought.has(start);
+    const own = known ? Math.max(0, all - (bought.get(start) || 0)) : 0;
     const late = Math.min(all, Math.max(0, last.get(start) || 0));
     const first = all - late;
-    sun.home.set(start, own / all);
-    sun.first.set(start, first > 0 ? Math.min(1, own / first) : 0);
-    sun.last.set(start, late > 0 ? Math.max(0, own - first) / late : 0);
+    const battery = stored.get(start);
+    // The part of what the grid did not supply that is grid energy given back by a battery.
+    const back = own > 0 && battery ? (Math.min(own, given.get(start) || 0) / own) * battery.grid : 0;
+    const split = (share) => ({ sun: share * (1 - back), stored: share * back, price: battery?.price });
+    sun.home.set(start, split(own / all));
+    sun.first.set(start, split(first > 0 ? Math.min(1, own / first) : 0));
+    sun.last.set(start, split(late > 0 ? Math.max(0, own - first) / late : 0));
   }
   return { home: sun.home, of: (id) => (isLast(id) ? sun.last : sun.first) };
 };
@@ -313,18 +397,19 @@ export const erSum = (rows, from, to) => {
 
 // The cost of `rows` over [from, to): each hour at the price of that hour (the mean of the price statistics, `prices`,
 // a Map start → price), else the last price known before it, else `fixed`. Null with no price at all. `sun` (a Map
-// start → share, erSun): that part of each hour costs nothing.
-export const erCost = (rows, from, to, { prices, fixed, sun } = {}) => {
+// start → { sun, stored, price }, erSun): the sun's part of each hour costs nothing, a battery's what it cost to fill
+// (`kwh`, with a price of 1: the kWh the sun did not supply).
+export const erCost = (rows, from, to, { prices, fixed, sun, kwh } = {}) => {
   const hasPrices = prices && prices.size > 0;
   if (!hasPrices && !Number.isFinite(fixed)) return null;
-  const starts = hasPrices ? [...prices.keys()].sort((a, b) => a - b) : [];
+  const priceAt = erPriceReader({ prices, fixed });
   let cost = 0;
-  let i = 0;
-  let last = fixed;
   for (const r of [...(rows || [])].sort((a, b) => a.start - b.start)) {
-    while (i < starts.length && starts[i] <= r.start) last = prices.get(starts[i++]);
+    const price = priceAt(r.start);
     if (r.start < from || r.start >= to || !Number.isFinite(r.change) || r.change <= 0) continue;
-    if (Number.isFinite(last)) cost += r.change * last * (1 - (sun?.get(r.start) || 0));
+    if (price === undefined) continue;
+    const source = sun?.get(r.start);
+    cost += r.change * (source ? (1 - source.sun - source.stored) * price + source.stored * ((kwh ? null : source.price) ?? price) : price);
   }
   return cost;
 };
@@ -401,6 +486,22 @@ export const erPopupCard = (config, stat) => {
   return card(map?.[stat]) || own?.popup_card || card(config?.popup_card);
 };
 
+// The entities of device `dev`, as [id, entry]: the registry gone through once per version of it, not at each update of
+// Home Assistant while a popup is open.
+const erRegistry = new WeakMap();
+const erEntitiesOf = (entities, dev) => {
+  let by = erRegistry.get(entities);
+  if (!by) {
+    by = new Map();
+    for (const e of Object.entries(entities)) {
+      const id = e[1]?.device_id;
+      if (id) by.set(id, [...(by.get(id) || []), e]);
+    }
+    erRegistry.set(entities, by);
+  }
+  return by.get(dev) || [];
+};
+
 // The switch of a device, for its detail popup's Turn off / Turn on button (#24): the config's — `switches` (a map
 // sensor → entity), else `switch` on its line of `entities`; `false` there for no button, `switches: false` for none at
 // all — else the switch of the same Home Assistant device, when it is plainly the one that cuts its power: named after
@@ -412,10 +513,9 @@ export const erSwitch = (hass, config, stat) => {
   const line = (config?.entities || []).find((e) => e && typeof e === "object" && e.entity === stat);
   const set = map?.[stat] ?? line?.switch;
   if (set != null) return typeof set === "string" && set.includes(".") ? set : null;
-  const all = Object.entries(hass?.entities || {});
   const dev = hass?.entities?.[stat]?.device_id;
   if (!dev) return null;
-  const mine = all.filter(([, e]) => e.device_id === dev);
+  const mine = erEntitiesOf(hass.entities, dev);
   const found = mine.filter(([id, e]) => id.startsWith("switch.") && !e.entity_category && !e.hidden && hass.states?.[id]).map(([id]) => id);
   const base = stat.slice(stat.indexOf(".") + 1);
   const named = found.filter((id) => base.startsWith(`${id.slice(7)}_`)).sort((a, b) => b.length - a.length);

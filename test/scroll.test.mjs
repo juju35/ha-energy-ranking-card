@@ -118,6 +118,74 @@ test("with the classic header, a page scrolled to its end stays there when the c
   await page.close();
 });
 
+// A card drawn and loaded under 900 px of page, its next statistics 200 ms away; `act` runs in the page.
+const loaded = async (config, act) => {
+  const page = await harness.openServedPage(browser, { theme: "light", width: 460, script: mock.pageScript() });
+  await page.setViewportSize({ width: 500, height: 400 });
+  const { hass } = mock.setup({ scene: "day", config: {} });
+  await page.evaluate(
+    async ({ hass, config }) => {
+      const ms = (t) => new Promise((r) => setTimeout(r, t));
+      document.scrollingElement.style.overflowAnchor = "none";
+      const el = document.createElement("energy-ranking-card");
+      let delay = 0;
+      const callWS = async (msg) => {
+        await ms(delay);
+        return window.__ws.call(hass, msg);
+      };
+      el.setConfig({ type: "custom:energy-ranking-card", ...config });
+      el.hass = { ...hass, themes: { darkMode: false }, callService: async () => {}, callWS };
+      const above = document.createElement("div");
+      above.style.height = "900px";
+      const below = document.createElement("div");
+      document.getElementById("root").replaceChildren(above, el, below);
+      window.scrollTo(0, 900);
+      while (!el.shadowRoot.querySelector(".row[data-id]")) await ms(20);
+      delay = 200;
+      window.t = { el, below, ms };
+    },
+    { hass, config },
+  );
+  const out = await page.evaluate(act);
+  await page.close();
+  return out;
+};
+
+test("another tab keeps the page where it is while its statistics load", { skip: !browser && "no Chromium or no build" }, async () => {
+  const out = await loaded({}, async () => {
+    const { el, ms } = window.t;
+    window.scrollTo(0, 1e6);
+    await ms(50);
+    const look = () => [window.scrollY, el.offsetHeight];
+    const before = look();
+    el.shadowRoot.querySelector('.tab[data-p="week"]').click();
+    await ms(50);
+    const busy = !!el.shadowRoot.querySelector(".list.busy[inert]");
+    const during = look();
+    await ms(400);
+    return { before, busy, during, after: look(), done: !el.shadowRoot.querySelector(".list.busy, .list[inert]") && el._items.state === "ok" };
+  });
+  assert.ok(out.busy && out.done);
+  assert.deepEqual(out.during, out.before);
+  assert.deepEqual(out.after, out.before);
+});
+
+test("a popup closed because the card left the screen by the top does not move the page", { skip: !browser && "no Chromium or no build" }, async () => {
+  const out = await loaded({ max_items: 1, show_other: false }, async () => {
+    const { el, below, ms } = window.t;
+    below.style.height = "2000px";
+    el.shadowRoot.querySelector(".row[data-id]").click();
+    await ms(400);
+    const tall = el.offsetHeight;
+    window.scrollTo(0, el.offsetTop + tall + 40);
+    const y = below.getBoundingClientRect().top;
+    await ms(200);
+    return { closed: !el._pop, shrunk: tall - el.offsetHeight, moved: Math.round(below.getBoundingClientRect().top - y) };
+  });
+  assert.ok(out.closed && out.shrunk > 100);
+  assert.equal(out.moved, 0);
+});
+
 test("a drawing in place keeps the nodes and the focus, and binds each listener once", { skip: !browser && "no Chromium or no build" }, async () => {
   const source = readFileSync(new URL("../src/shared/in-place-redraw.js", import.meta.url), "utf8");
   const code = source.match(/\/\/ ── In-place redraw ──[\s\S]*?rcMorphChildren\(el, next\.content\);\n\};/)[0].replace(/^export /gm, "");

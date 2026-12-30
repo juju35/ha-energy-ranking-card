@@ -6,6 +6,11 @@
 
 // The statistics are fetched again this often while the card is on screen (ms), and at once for a new period.
 const ER_REFRESH = 5 * 60 * 1000;
+// Sooner when the Energy dashboard's settings could not be read (Home Assistant starting): the first wait, doubled at
+// each failure up to ER_REFRESH.
+const ER_RETRY = 15 * 1000;
+// With a battery, the hourly statistics are read from this long before the period: what it holds went in earlier.
+const ER_BATTERY_LEAD = 7 * 24 * 60 * 60 * 1000;
 // One loop of the banner's animation (s): the appliances bob once, the bolt flickers once.
 const ER_LOOP = 2.4;
 // The colour of each status: more than the period before, less, about the same (or nothing before), nothing yet.
@@ -51,6 +56,14 @@ const erPlacePill = (head, row, ground) => {
     head.removeAttribute("data-wrap");
     head.setAttribute("data-dot", "");
   }
+};
+
+// The element that scrolls `el`: its closest scrolling ancestor (shadow roots crossed), else the page.
+const erScroller = (el) => {
+  for (let n = el.assignedSlot || el.parentNode || el.host; n; n = n.assignedSlot || n.parentNode || n.host) {
+    if (n.nodeType === 1 && n !== document.body && n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return n;
+  }
+  return document.scrollingElement;
 };
 
 // A price of the config: a number (or a numeric string) per kWh, `{ value }`, or a price entity's id; null otherwise.
@@ -121,13 +134,12 @@ class EnergyRankingCard extends RcCard {
     // The statistics are only asked for once the card is on screen (a card in a hidden view or far down the page waits).
     if (typeof IntersectionObserver === "function") {
       this._io ??= new IntersectionObserver((entries) => {
-        const seen = entries.some((e) => e.isIntersecting);
-        // Out of sight (scrolled away, another view, a hidden card): the detail popup closes, doing nothing else.
-        if (!entries.at(-1).isIntersecting) this._closePop();
-        if (seen && !this._visible) {
-          this._visible = true;
-          this._render();
-        }
+        const was = this._visible;
+        this._visible = entries.at(-1).isIntersecting;
+        // Out of sight (scrolled away, another view, a hidden card): the detail popup closes, doing nothing else, and no
+        // statistics are asked for until the card is back.
+        if (!this._visible) this._leavePop();
+        else if (!was) this._render();
       });
       this._io.observe(this);
     }
@@ -151,6 +163,7 @@ class EnergyRankingCard extends RcCard {
     this._timer = undefined;
     this._io?.disconnect();
     this._io = undefined;
+    this._visible = false;
     this._resize?.disconnect();
     this._fitWidth = undefined;
     if (this._fitFrame) cancelAnimationFrame(this._fitFrame);
@@ -219,14 +232,15 @@ class EnergyRankingCard extends RcCard {
     const grid = c.total_entity ? [c.total_entity] : from.grid;
     const plus = c.total_entity ? [c.total_entity] : from.plus;
     const minus = c.total_entity ? [] : from.minus;
-    const solar = !c.total_entity && from.solar;
+    // Where it comes from (erSun): not told by a single meter.
+    const { solar, panels, charge, discharge } = c.total_entity ? {} : from;
     const price = erPriceOf(c.price) || (c.price_entity ? { entity: c.price_entity } : from.price);
     const own = {};
     for (const [stat, p] of Object.entries(c.device_prices && typeof c.device_prices === "object" ? c.device_prices : {})) {
       const v = erPriceOf(p);
       if (v) own[stat] = v;
     }
-    return { devices, grid, plus, minus, solar, price, own };
+    return { devices, grid, plus, minus, solar: !!solar, panels, charge, discharge, price, own };
   }
 
   // The settings of the Energy dashboard, then the statistics of the period and of the one before it (hourly; daily for
@@ -236,8 +250,15 @@ class EnergyRankingCard extends RcCard {
     if (!h?.callWS || this._busy) return;
     this._busy = true;
     const period = this._period();
+    let failed = false;
     try {
-      if (!this._config.entities?.length && !this._prefs) this._prefs = await Promise.resolve(h.callWS({ type: "energy/get_prefs" })).catch(() => ({}));
+      if (!this._config.entities?.length && !this._prefs)
+        this._prefs = await Promise.resolve(h.callWS({ type: "energy/get_prefs" })).catch((err) => {
+          // No Energy dashboard set up is an answer, not a failure: asked again with the next refresh only.
+          failed = err?.code !== "not_found";
+          return null;
+        });
+      const wait = failed ? Math.min(ER_REFRESH, this._data?.failed ? this._data.wait * 2 : ER_RETRY) : ER_REFRESH;
       const src = this._sources(this._prefs);
       const range = this._range(period, Date.now());
       const prices = [src.price, ...Object.values(src.own)].map((p) => p?.entity).filter(Boolean);
@@ -249,18 +270,28 @@ class EnergyRankingCard extends RcCard {
         // (_collect), not inside it, so that the render of the data is the last one.
         await null;
       } else if (src.devices.length && period === "year") {
-        // Day by day, but today and the same day last year hour by hour: both years stop at the same time of day.
-        const [daily, last, today] = (await Promise.all([ask(range.prev, range.end, erStep(period)), ask(range.prevDay[0], range.prevEnd, "hour"), ask(range.today, range.end, "hour")])).map(erNorm);
-        stats = Object.fromEntries(ids.map((id) => [id, erYearRows(daily[id], [...(last[id] || []), ...(today[id] || [])], range)]));
-      } else if (src.devices.length) stats = await ask(range.prev, range.end, erStep(period));
-      this._data = { period, key: this._key(), at: Date.now(), range, src, stats: erNorm(stats) };
+        stats = await this._askYear(ids, range, range.prevEnd);
+      } else if (src.devices.length) stats = await ask(this._since(range, src), range.end, erStep(period));
+      this._data = { period, key: this._key(), at: Date.now(), failed, wait, range, src, stats: erNorm(stats) };
     } finally {
       this._busy = false;
     }
-    this._sig = null;
     this._render();
     // The built-in detail open: its other periods and its chart follow the card's data (a new hour, a new day).
     if (this._pop && !this._embedMode && this._popData) this._fetchPop(this._popToken);
+  }
+
+  // Where the hourly statistics of `range` are read from (ER_BATTERY_LEAD).
+  _since(range, src) {
+    return range.prev - (src.charge?.length ? ER_BATTERY_LEAD : 0);
+  }
+
+  // The year's statistics (and those of the year before), day by day, but today and the same day last year hour by hour,
+  // the latter up to `dayEnd`: both years stop at the same time of day.
+  async _askYear(ids, range, dayEnd) {
+    const asks = [this._ask(ids, range.prev, range.end, erStep("year")), this._ask(ids, range.prevDay[0], dayEnd, "hour"), this._ask(ids, range.today, range.end, "hour")];
+    const [daily, last, today] = (await Promise.all(asks)).map(erNorm);
+    return Object.fromEntries(ids.map((id) => [id, erYearRows(daily[id], [...(last[id] || []), ...(today[id] || [])], range)]));
   }
 
   // The statistics of `ids` over [from, to), by `step` (hour, day, month); nothing when the request fails.
@@ -317,22 +348,42 @@ class EnergyRankingCard extends RcCard {
     return erIntl(Intl.NumberFormat, this._lang(), { style: "percent", maximumFractionDigits: 0, signDisplay: sign ? "exceptZero" : "auto" }).format(p);
   }
 
-  // What the grid did not supply, hour by hour, from `stats` (erSun, #34); null without solar panels or a battery in the
-  // Energy dashboard.
+  // Where the home's consumption comes from, hour by hour, from `stats` (erSun, #34); null without solar panels or a
+  // battery in the Energy dashboard.
   _sun(src, stats, parentOf) {
     if (!src.solar) return null;
     const after = this._config.solar_after_home;
-    return erSun(stats, src, (Array.isArray(after) ? after : []).filter((id) => src.devices.some((d) => d.stat === id)), parentOf);
+    return erSun(stats, src, (Array.isArray(after) ? after : []).filter((id) => src.devices.some((d) => d.stat === id)), parentOf, this._pricing(src.price, stats));
   }
 
-  // The ranking: each device's kWh, cost and trend over the period, the "other" line and the totals.
+  // What the ranking is read from besides its statistics: the config, the names and icons, the prices of the moment.
+  _inputs(d) {
+    const h = this._hass;
+    const states = d.src.devices.flatMap(({ stat }) => [h.states?.[stat]?.attributes?.friendly_name, h.states?.[stat]?.attributes?.icon]);
+    const prices = [d.src.price, ...Object.values(d.src.own)].filter((p) => p?.entity).flatMap(({ entity: id }) => [h.states?.[id]?.state, h.states?.[id]?.attributes?.unit_of_measurement]);
+    return [d, this._config, this._period(), this._lang(), h.entities, h.devices, ...states, ...prices];
+  }
+
+  // The ranking: each device's kWh, cost and trend over the period, the "other" line and the totals. Home Assistant
+  // sets `hass` several times a second: worked out again only when something it is read from changed.
   _collect() {
-    const c = this._config;
     const h = this._hass;
     const d = this._data;
     const period = this._period();
-    const stale = !d || d.key !== this._key() || Date.now() - d.at > ER_REFRESH;
+    const stale = !d || d.key !== this._key() || Date.now() - d.at > d.wait;
     if (this._onScreen() && stale && h.callWS && !this._busy) this._fetch();
+    if (!d || d.period !== period || period === ER_NOW) return this._ranking(d);
+    const inputs = this._inputs(d);
+    if (inputs.length !== this._readFrom?.length || inputs.some((v, i) => v !== this._readFrom[i])) {
+      this._readFrom = inputs;
+      this._result = this._ranking(d);
+    }
+    return this._result;
+  }
+
+  _ranking(d) {
+    const c = this._config;
+    const period = this._period();
     const base = { period, name: c.title || this._t("title"), items: [], other: null, total: null, trend: erTrend(0, 0) };
     if (!d || d.period !== period) return { ...base, state: "loading" };
     const { range, src, stats } = d;
@@ -368,11 +419,11 @@ class EnergyRankingCard extends RcCard {
     const all = src.devices.map((dev) => ({ ...this._device(dev), ...measureRows(stats[dev.stat] || [], pricingFor(dev.stat)) }));
     // An upstream device's cost counts each downstream device at the downstream device's own price (erSettled).
     if (show) for (const i of all) i.cost = erSettled(i.id, stats, range.start, range.end, kidsOf, pricingFor);
-    // The solar share of each device: its kWh less those the grid supplied (a price of 1 on them alone), each downstream
+    // The solar share of each device: its kWh less those the sun did not supply (a price of 1 on them alone), each downstream
     // device at its own share.
     if (sun && c.show_solar !== false)
       for (const i of all) {
-        const bought = erSettled(i.id, stats, range.start, range.end, kidsOf, (id) => ({ fixed: 1, sun: sun.of(id) }));
+        const bought = erSettled(i.id, stats, range.start, range.end, kidsOf, (id) => ({ fixed: 1, kwh: true, sun: sun.of(id) }));
         if (i.kwh > 0) i.solar = Math.min(1, Math.max(0, 1 - bought / i.kwh));
       }
     const hide = c.hide_upstream === true;
@@ -589,11 +640,13 @@ class EnergyRankingCard extends RcCard {
   // The tabs (day, week, month) and the price on the right.
   _tabs(m) {
     const c = this._config;
-    const price = c.show_cost === false || m.state !== "ok" ? "" : m.variable ? this._t("price_variable") : Number.isFinite(m.price) ? this._t("price_fixed", { price: this._money(m.price, 4) }) : "";
+    // Another period's statistics on their way: the price stays, as the list does (_body).
+    const price = m.state === "loading" && this._shownPrice ? this._shownPrice : c.show_cost === false || m.state !== "ok" ? "" : m.variable ? this._t("price_variable") : Number.isFinite(m.price) ? this._t("price_fixed", { price: this._money(m.price, 4) }) : "";
     const tabs =
       c.show_tabs === false
         ? ""
         : this._periods().map((p) => `<button class="tab${p === m.period ? " on" : ""}" data-p="${p}" aria-pressed="${p === m.period}">${rcEsc(this._tp("p", p))}</button>`).join("");
+    this._shownPrice = price;
     if (!tabs && !price) return "";
     return `<div class="tabs">${tabs}${price ? `<span class="price">${rcEsc(price)}</span>` : ""}</div>`;
   }
@@ -644,20 +697,27 @@ class EnergyRankingCard extends RcCard {
     </div>`;
   }
 
+  // While another period loads, the list shown stays, dimmed: a card gone short for a moment would move the page up.
   _body(m) {
+    if (m.state === "loading" && this._shownList) return `<div class="list busy" aria-busy="true" inert>${this._shownList}</div>`;
+    this._shownList = m.state === "ok" ? this._rows(m) : "";
     if (m.state === "loading") return `<div class="box none">${rcEsc(this._t("loading"))}</div>`;
     if (m.state === "nosource") return `<div class="box none">${rcEsc(this._t("no_source"))}</div>`;
     if (m.state === "nopower") return `<div class="box none">${rcEsc(this._t("no_power"))}</div>`;
     if (m.state === "none") return `<div class="box none">${rcEsc(this._t(m.period === ER_NOW ? "nothing_now" : "nothing"))}</div>`;
+    return `<div class="list">${this._shownList}</div>`;
+  }
+
+  _rows(m) {
     const max = m.items[0]?.kwh || 0;
-    return `<div class="list">${m.items.map((i, n) => this._row(i, n + 1, max) + this._kids(i)).join("")}${m.other ? this._otherRow(m.other) : ""}</div>`;
+    return `${m.items.map((i, n) => this._row(i, n + 1, max) + this._kids(i)).join("")}${m.other ? this._otherRow(m.other) : ""}`;
   }
 
   _draw(m) {
     const c = this._config;
     const dark = this._dark();
     const night = this._night();
-    if (this._changed([m, dark, night])) {
+    if (this._changed([m, dark, night, this._periods(), this._hass.config?.currency])) {
       const level = this._level(m);
       const pill = this._status(m);
       const head = c.illustration !== false ? this._banner(m, this._sub(m), pill) : this._classic(m, this._sub(m), pill);
@@ -738,6 +798,21 @@ class EnergyRankingCard extends RcCard {
     (pointer ? els.pop : els.head.querySelector?.(".x"))?.focus?.({ preventScroll: true });
   }
 
+  // The popup closed because the card left the screen. A short card is taller while it is open: gone above, it would pull
+  // the page up as it shrinks, so the page is scrolled by as much where the browser does not do it (no scroll anchoring).
+  _leavePop() {
+    if (!this._pop) return;
+    const bottom = () => this.getBoundingClientRect?.().bottom ?? 0;
+    const before = bottom();
+    this._closePop();
+    const moved = before - bottom();
+    if (!(moved > 0)) return;
+    const scroller = erScroller(this);
+    const top = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
+    const anchor = getComputedStyle(scroller).overflowAnchor;
+    if (before <= top + 1 && (!anchor || anchor === "none")) scroller.scrollTop -= moved;
+  }
+
   // `restore`: dismissed (✕, the veil, Escape), the focus goes back to the device's line.
   _closePop(restore = false) {
     if (this._onPopKey) window.removeEventListener("keydown", this._onPopKey);
@@ -804,8 +879,11 @@ class EnergyRankingCard extends RcCard {
     const now = Date.now();
     const at = (p) => this._range(p, now);
     const ranges = { day: at("day"), week: at("week"), month: at("month"), year: at("year") };
-    const from = Math.min(ranges.day.prev, ranges.week.prev, ranges.month.prev);
-    const asks = [this._ask(ids, from, now, "hour"), this._ask(ids, ranges.year.prev, now, this._rolling() ? "day" : "month")];
+    const from = Math.min(...["day", "week", "month"].map((p) => this._since(ranges[p], ctx.src)));
+    const recent = this._ask(ids, from, now, "hour");
+    // `cost_basis: solar`: the year day by day, as the Year tab reads it, or the same year would have two costs.
+    const year = ctx.net ? this._askYear(ids, ranges.year, ranges.year.prevDay[1]) : this._ask(ids, ranges.year.prev, now, this._rolling() ? "day" : "month");
+    const asks = [recent, year];
     const ask = (this._popAsk = (this._popAsk || 0) + 1);
     const [hourly, monthly] = (await Promise.all(asks)).map(erNorm);
     // Dropped once the popup closed or moved on, or when a later request (a refresh) was sent; the data shown until then.
@@ -813,6 +891,16 @@ class EnergyRankingCard extends RcCard {
     this._popN = (this._popN || 0) + 1;
     this._popData = { n: this._popN, root, rest: t.rest, prices, ranges, hourly, monthly };
     this._drawPop(this._items);
+  }
+
+  // The statistics of _popData that the tab of period `p` reads: what a battery holds depends on how far back they go, and
+  // a period has one cost.
+  _popStats(p) {
+    const d = this._popData;
+    const range = d.ranges[p];
+    const from = this._since(range, this._ctx.src);
+    const read = p === "year" ? (t) => t < range.prevEnd || t >= range.prevDay[1] : (t) => t >= from;
+    return Object.fromEntries(Object.entries(p === "year" ? d.monthly : d.hourly).map(([id, rows]) => [id, rows.filter((r) => read(r.start))]));
   }
 
   // The popup's device over period `p` of _popData: its rows, its kWh and (`withCost`) its cost — a device with those
@@ -826,9 +914,10 @@ class EnergyRankingCard extends RcCard {
     const rows = d.rest ? erRestRows(stats, d.root, ctx.kidsOf) : stats[d.root] || [];
     let cost = null;
     if (withCost && this._config.show_cost !== false) {
-      const sun = ctx.net ? this._sun(ctx.src, stats, ctx.parentOf) : null;
-      const pricingFor = (id) => ({ ...this._pricing(ctx.tariffOf(id), stats), sun: sun?.of(id) });
-      cost = d.rest ? erCost(rows, range.start, range.end, pricingFor(d.root)) : erSettled(d.root, stats, range.start, range.end, ctx.kidsOf, pricingFor);
+      const read = ctx.net ? this._popStats(p) : stats;
+      const sun = ctx.net ? this._sun(ctx.src, read, ctx.parentOf) : null;
+      const pricingFor = (id) => ({ ...this._pricing(ctx.tariffOf(id), read), sun: sun?.of(id) });
+      cost = d.rest ? erCost(rows, range.start, range.end, pricingFor(d.root)) : erSettled(d.root, read, range.start, range.end, ctx.kidsOf, pricingFor);
     }
     return { range, rows, kwh: erSum(rows, range.start, range.end), cost };
   }
@@ -1103,6 +1192,7 @@ class EnergyRankingCard extends RcCard {
     .tab:focus-visible, .row:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     .price { margin-left: auto; font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; }
     .list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .list.busy { opacity: .5; }
     /* A device: a calm tile (neutral background, a round tinted icon), its bar under the name. */
     .row { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 18px 32px minmax(0, 1fr) auto;
            align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
