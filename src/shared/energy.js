@@ -264,28 +264,47 @@ export const erPriceReader = ({ prices, fixed } = {}) => {
   };
 };
 
+// The part of what goes in a battery that comes out, from its charge and discharge (Maps start → kWh, `starts` in time
+// order). What it still holds is not lost: read where the most had come out of what went in, once a third of the charge
+// is in, and never under ER_YIELD (a battery filled last night and barely used yet).
+const ER_YIELD = 0.8;
+const erYield = (into, from, starts) => {
+  const total = starts.reduce((s, t) => s + Math.max(0, into.get(t) || 0), 0);
+  let charged = 0;
+  let given = 0;
+  let best = ER_YIELD;
+  for (const t of starts) {
+    charged += Math.max(0, into.get(t) || 0);
+    if (charged > 0) given += Math.max(0, from.get(t) || 0);
+    if (charged > 0 && charged >= total / 3) best = Math.max(best, given / charged);
+  }
+  return Math.min(1, best);
+};
+
 // What the batteries hold, hour by hour: a Map start → { grid, price }, the part of what they give that came from the
 // grid (0 to 1) and what a kWh of it cost when it went in. What goes in comes from the grid for what the home imports
-// beyond its own use, as on the Energy dashboard. The losses are spread on what comes out. Before the first charge known,
-// a battery holds sun, or grid energy in a home without solar panels.
+// beyond its own use, as on the Energy dashboard — all of it without solar panels, or in an hour the grid meter did not
+// record. The losses are spread on what comes out. Before the first charge known, a battery holds sun, or grid energy in
+// a home without solar panels.
 const erStored = (stats, src, home, bought, pricing) => {
   const sum = (ids) => (ids || []).reduce((by, id) => erAddRows(by, stats?.[id]), new Map());
   const into = sum(src.charge);
   const from = sum(src.discharge);
-  const all = (by) => [...by.values()].reduce((s, v) => s + Math.max(0, v), 0);
-  const yields = all(into) > 0 ? Math.min(1, all(from) / all(into)) || 1 : 1;
+  const starts = [...new Set([...into.keys(), ...from.keys()])].sort((a, b) => a - b);
+  const yields = erYield(into, from, starts);
   const priceAt = erPriceReader(pricing);
   const out = new Map();
   let held = 0;
   let grid = 0;
   let paid = 0;
   let last = { grid: src.panels ? 0 : 1 };
-  for (const t of [...new Set([...into.keys(), ...from.keys()])].sort((a, b) => a - b)) {
+  for (const t of starts) {
     const charged = Math.max(0, into.get(t) || 0);
     const given = Math.max(0, from.get(t) || 0);
     const price = priceAt(t);
     if (charged > 0) {
-      const byGrid = Math.min(charged, Math.max(0, (bought.get(t) || 0) - (home.get(t) || 0)));
+      const allGrid = !src.panels || (src.grid.length > 0 && !bought.has(t));
+      const byGrid = allGrid ? charged : Math.min(charged, Math.max(0, (bought.get(t) || 0) - (home.get(t) || 0)));
       held += charged * yields;
       grid += byGrid * yields;
       paid += byGrid * (price ?? 0);
@@ -467,6 +486,22 @@ export const erPopupCard = (config, stat) => {
   return card(map?.[stat]) || own?.popup_card || card(config?.popup_card);
 };
 
+// The entities of device `dev`, as [id, entry]: the registry gone through once per version of it, not at each update of
+// Home Assistant while a popup is open.
+const erRegistry = new WeakMap();
+const erEntitiesOf = (entities, dev) => {
+  let by = erRegistry.get(entities);
+  if (!by) {
+    by = new Map();
+    for (const e of Object.entries(entities)) {
+      const id = e[1]?.device_id;
+      if (id) by.set(id, [...(by.get(id) || []), e]);
+    }
+    erRegistry.set(entities, by);
+  }
+  return by.get(dev) || [];
+};
+
 // The switch of a device, for its detail popup's Turn off / Turn on button (#24): the config's — `switches` (a map
 // sensor → entity), else `switch` on its line of `entities`; `false` there for no button, `switches: false` for none at
 // all — else the switch of the same Home Assistant device, when it is plainly the one that cuts its power: named after
@@ -478,10 +513,9 @@ export const erSwitch = (hass, config, stat) => {
   const line = (config?.entities || []).find((e) => e && typeof e === "object" && e.entity === stat);
   const set = map?.[stat] ?? line?.switch;
   if (set != null) return typeof set === "string" && set.includes(".") ? set : null;
-  const all = Object.entries(hass?.entities || {});
   const dev = hass?.entities?.[stat]?.device_id;
   if (!dev) return null;
-  const mine = all.filter(([, e]) => e.device_id === dev);
+  const mine = erEntitiesOf(hass.entities, dev);
   const found = mine.filter(([id, e]) => id.startsWith("switch.") && !e.entity_category && !e.hidden && hass.states?.[id]).map(([id]) => id);
   const base = stat.slice(stat.indexOf(".") + 1);
   const named = found.filter((id) => base.startsWith(`${id.slice(7)}_`)).sort((a, b) => b.length - a.length);

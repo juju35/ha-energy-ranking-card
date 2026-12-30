@@ -6,10 +6,14 @@
 - A battery filled by the grid no longer counts as solar; with `cost_basis: solar`, what it gives back costs what filling it did, instead of nothing.
 - An hour the grid meter did not record is no longer taken for solar.
 - With `cost_basis: solar`, the year in the detail popup costs the same as on the Year tab.
-- When the Energy dashboard's settings cannot be read (Home Assistant starting), the card asks for them again after 15 seconds instead of staying on "no source" until the page is loaded again.
+- When the Energy dashboard's settings cannot be read (Home Assistant starting), the card asks for them again after 15 seconds, then less and less often, instead of staying on "no source" until the page is loaded again.
+- Another tab no longer moves the page up: the list stays, dimmed, until the new one is in.
+- A detail popup closed because the card left the screen no longer moves the page in browsers without scroll anchoring.
 
 ### Performance
 - The ranking is worked out again only when its statistics, its settings, a price or a name changed, no longer at each update of Home Assistant.
+- A refresh that brings nothing new draws nothing, and a card scrolled away asks for no statistics until it is back.
+- An open detail popup no longer goes through every entity at each update of Home Assistant.
 
 ## 1.9.0 - 2026-12-29
 
