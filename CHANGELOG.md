@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.9.2 - 2027-01-01
+
+### Fixes
+- **`animations: false`** stops everything that moves in the card: its transitions too, and what still moved outside the illustrated header. Its states and its buttons stay.
 
 ### Performance
 - The JavaScript files of the release are minified: they are about a quarter smaller, so dashboards download and read them faster. Nothing else changes.
